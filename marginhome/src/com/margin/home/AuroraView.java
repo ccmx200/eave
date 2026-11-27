@@ -356,14 +356,21 @@ public class AuroraView extends View {
         }
     }
 
+    /** 各模式的目标重绘间隔（毫秒）。与 vsync 回调配合，内部按此节流。 */
+    private long frameInterval() {
+        if (MODE_FLOW.equals(mode)) return 42;
+        if (MODE_STARS.equals(mode)) return 120;   // 星空慢移即可；180ms≈5fps 会肉眼卡顿
+        if (MODE_AURORA.equals(mode) || MODE_REDFLOW.equals(mode)) return 100;
+        return 66;
+    }
+
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             tickerRunning = false;
             if (paused || !attached || !isShown() || MODE_OFF.equals(mode) || reduceMotion()) return;
             long now = SystemClock.uptimeMillis();
             if (lastTick == 0) lastTick = now;
-            long interval = MODE_FLOW.equals(mode) ? 42
-                    : ((MODE_AURORA.equals(mode) || MODE_STARS.equals(mode) || MODE_REDFLOW.equals(mode)) ? 100 : 66);
+            long interval = frameInterval();
             if (now - lastTick >= interval) {
                 phase += Math.min(0.10f, (now - lastTick) / 1000f);
                 lastTick = now;
@@ -377,6 +384,8 @@ public class AuroraView extends View {
                 invalidate();
             }
             tickerRunning = true;
+            // 跟随 vsync 回调，由上面的 interval 节流重绘；
+            // 若用 postDelayed(this, interval) 会与节流叠加，实际帧率掉一半。
             postOnAnimation(this);
         }
     };

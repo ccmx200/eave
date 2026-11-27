@@ -9,7 +9,7 @@ import android.graphics.Shader;
 import android.util.AttributeSet;
 import android.view.View;
 
-/** 三天预报里的温度区间条：浅灰轨道 + 橙色区间。 */
+/** 三天预报里的温度区间条：低对比轨道 + 柔和蓝灰区间。 */
 public class TempBarView extends View {
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -35,8 +35,9 @@ public class TempBarView extends View {
         super.onDraw(canvas);
         float w = getWidth(), h = getHeight();
         float r = h / 2f;
+        boolean night = Colors.isNight();
         paint.setShader(null);
-        paint.setColor(0xFFEDEBE6);
+        paint.setColor(night ? 0x22FFFFFF : 0x14000000);
         rect.set(0, 0, w, h);
         canvas.drawRoundRect(rect, r, r, paint);
 
@@ -46,7 +47,8 @@ public class TempBarView extends View {
         float left = start * w;
         float right = Math.max(left + h, end * w);
         paint.setShader(new LinearGradient(left, 0, right, 0,
-                0xFFFFC24D, 0xFFFF8A00, Shader.TileMode.CLAMP));
+                night ? 0xFF8FA8C8 : 0xFFA8BDD6,
+                night ? 0xFFB6C6DA : 0xFF6E8CB8, Shader.TileMode.CLAMP));
         rect.set(left, 0, right, h);
         canvas.drawRoundRect(rect, r, r, paint);
     }

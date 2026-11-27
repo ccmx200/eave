@@ -146,7 +146,7 @@ public class FootprintView extends View {
                 if (idx == todayIndex) {
                     paint.setStyle(Paint.Style.STROKE);
                     paint.setStrokeWidth(dp(1.4f));
-                    paint.setColor(0xFF17181A);
+                    paint.setColor(Colors.primary());
                     paint.setAlpha((int) (255 * colAlpha * pulse));
                     canvas.drawRoundRect(rect, r, r, paint);
                 }
@@ -220,7 +220,7 @@ public class FootprintView extends View {
             if (i == todayIndex) {
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(dp(1.2f));
-                paint.setColor(0xFF17181A);
+                paint.setColor(Colors.primary());
                 paint.setAlpha((int) (255 * pulse));
                 canvas.drawRoundRect(rect, radius, radius, paint);
                 paint.setAlpha(255);

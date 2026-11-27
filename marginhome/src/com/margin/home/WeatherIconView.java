@@ -12,7 +12,8 @@ import android.view.View;
  */
 public class WeatherIconView extends View {
 
-    private int inkColor = 0xFF17181A;
+    private int inkColor = Colors.primary();
+    private boolean inkOverridden = false;   // 外部显式设色（如白色 chip 图标）时不跟随夜间
     private int code = 0;
     private Drawable icon;
 
@@ -32,6 +33,7 @@ public class WeatherIconView extends View {
 
     public void setInk(int color) {
         inkColor = color;
+        inkOverridden = true;
         invalidate();
     }
 
@@ -58,7 +60,7 @@ public class WeatherIconView extends View {
     @Override protected void onDraw(Canvas c) {
         super.onDraw(c);
         if (icon == null) return;
-        icon.setTint(inkColor);
+        icon.setTint(inkOverridden ? inkColor : Colors.primary());
         icon.setBounds(0, 0, getWidth(), getHeight());
         icon.draw(c);
     }

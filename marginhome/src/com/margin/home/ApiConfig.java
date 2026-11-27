@@ -2,6 +2,8 @@ package com.margin.home;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 所有外部服务的 Key / 地址集中在这里。
@@ -21,6 +23,10 @@ public final class ApiConfig {
 
     static final String PREFS = "margin_api";
 
+    private static final ConcurrentHashMap<String, String> CACHE = new ConcurrentHashMap<String, String>();
+    private static volatile boolean cacheLoaded;
+    private static final Object CACHE_LOCK = new Object();
+
     private ApiConfig() { }
 
     private static SharedPreferences sp(Context c) {
@@ -28,18 +34,40 @@ public final class ApiConfig {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    private static String get(Context c, String key, String def) {
-        try {
+    private static void ensureCacheLoaded(Context c) {
+        if (cacheLoaded) return;
+        // 没有可用 Context 时绝不标记已加载，否则缓存永久为空且不再重试。
+        if (c == null) return;
+        synchronized (CACHE_LOCK) {
+            if (cacheLoaded) return;
             SharedPreferences p = sp(c);
-            if (p == null) return def;
-            String v = p.getString(key, "");
-            if (v != null && !v.trim().isEmpty()) return v.trim();
+            if (p == null) return;
+            try {
+                Map<String, ?> values = p.getAll();
+                for (Map.Entry<String, ?> entry : values.entrySet()) {
+                    Object value = entry.getValue();
+                    if (value instanceof String) CACHE.put(entry.getKey(), (String) value);
+                }
+                cacheLoaded = true;
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    private static String get(Context c, String key, String def) {
+        ensureCacheLoaded(c);
+        try {
+            String value = CACHE.get(key);
+            if (value != null && !value.trim().isEmpty()) return value.trim();
         } catch (Throwable ignored) { }
         return def;
     }
 
     public static void put(Context c, String key, String value) {
-        sp(c).edit().putString(key, value == null ? "" : value.trim()).apply();
+        String normalized = value == null ? "" : value.trim();
+        ensureCacheLoaded(c);
+        CACHE.put(key, normalized);
+        SharedPreferences p = sp(c);
+        if (p != null) p.edit().putString(key, normalized).apply();
     }
 
     // ---- 豆包（ASR + TTS 共用同一个 Api Key） ----
@@ -69,6 +97,10 @@ public final class ApiConfig {
         if (base.endsWith("/chat/completions")) return base;
         if (!base.endsWith("/")) base = base + "/";
         return base + "chat/completions";
+    }
+
+    public static String dsBaseRaw(Context c) {
+        return get(c, "ds_base", DEF_DS_BASE);
     }
 
     // ---- 和风天气 ----

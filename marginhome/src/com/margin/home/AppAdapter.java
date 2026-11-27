@@ -61,6 +61,10 @@ public class AppAdapter extends BaseAdapter {
         TextView label = (TextView) v.findViewById(R.id.label);
         if (info.icon != null) icon.setImageDrawable(info.icon);
         label.setText(info.label);
+        // 列表项是复用/后续 inflate 的，不经过 MainActivity 的夜间遍历，这里显式取当前语义色
+        boolean night = Colors.isNight();
+        v.setBackgroundResource(night ? R.drawable.card_dark : R.drawable.card_light);
+        label.setTextColor(Colors.primary());
         return v;
     }
 }

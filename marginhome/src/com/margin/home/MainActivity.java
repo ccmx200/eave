@@ -74,6 +74,8 @@ public class MainActivity extends Activity {
     private int accentNow = 0xFF00AEEC;
     private int tickCount = 0;
     private TextView weatherTemp, weatherDesc, weatherCity, weatherMeta, weatherHiLo;
+    private TextView wxChip1, wxChip2, wxChip3;
+    private View wxChipsRow;
     private TextView fpToday, fpWeek, fpStreak, fpRange, fpHint;
     private ConfigServer configServer;
     private View qrOverlay;
@@ -242,6 +244,10 @@ public class MainActivity extends Activity {
         weatherCity = (TextView) findViewById(R.id.weather_city);
         weatherMeta = (TextView) findViewById(R.id.weather_meta);
         weatherHiLo = (TextView) findViewById(R.id.weather_hi_lo);
+        wxChip1 = (TextView) findViewById(R.id.wx_chip_1);
+        wxChip2 = (TextView) findViewById(R.id.wx_chip_2);
+        wxChip3 = (TextView) findViewById(R.id.wx_chip_3);
+        wxChipsRow = findViewById(R.id.wx_chips_row);
         fpToday = (TextView) findViewById(R.id.fp_today);
         fpWeek = (TextView) findViewById(R.id.fp_week);
         fpStreak = (TextView) findViewById(R.id.fp_streak);
@@ -250,7 +256,7 @@ public class MainActivity extends Activity {
         applySavedCity();
         applySavedQWeather();
         weatherCity.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { showCityPicker(); }
+            @Override public void onClick(View v) { showQrConfig(); }
         });
         weatherCity.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View v) { showQrConfig(); return true; }
@@ -314,6 +320,8 @@ public class MainActivity extends Activity {
         segMonth.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { setFootprintMode(true); }
         });
+        // 首次 applyBackgroundSettings 时 segYear/segMonth 尚未绑定，这里补一次让分段控件跟上夜间模式
+        applyBackgroundSettings();
         android.widget.ImageView askOrb = (android.widget.ImageView) findViewById(R.id.ask_orb);
         if (askOrb != null) {
             try {
@@ -547,55 +555,161 @@ public class MainActivity extends Activity {
 
     private void applyBackgroundSettings() {
         if (aurora == null) return;
-        String selected = com.margin.home.Settings.getString(this,
-                com.margin.home.Settings.KEY_HOME_BG_MODE,
-                com.margin.home.Settings.DEFAULT_HOME_BG_MODE);
         int intensity = com.margin.home.Settings.getInt(this,
                 com.margin.home.Settings.KEY_HOME_BG_INTENSITY, 100);
-        boolean autoNight = com.margin.home.Settings.getBool(this,
-                com.margin.home.Settings.KEY_HOME_NIGHT_AUTO, true);
-        String effective = selected;
-        if (autoNight && isNightTime() && !"off".equals(selected)
-                && !isNightMode(selected)) {
-            effective = AuroraView.MODE_STARS;
-        }
+        String effective = NightMode.effectiveBackground(this);
         aurora.setIntensity(Math.max(0, Math.min(100, intensity)) / 100f);
         aurora.setMode(effective);
-        applyNightForeground(isNightMode(effective));
+        applyNightForeground(NightMode.isNightMode(effective));
+        ShellStateNotifier.sendIfChanged(this);
     }
 
     private static boolean isNightMode(String mode) {
-        return AuroraView.MODE_STARS.equals(mode) || AuroraView.MODE_REDFLOW.equals(mode);
+        return NightMode.isNightMode(mode);
     }
 
-    private boolean isNightTime() {
-        int h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
-        return h >= 22 || h < 7;
+    /** 在 id 对应的视图上在两套背景资源之间切换。 */
+    private void swapBackground(int id, boolean night, int darkRes, int lightRes) {
+        View v = findViewById(id);
+        if (v != null) v.setBackgroundResource(night ? darkRes : lightRes);
+    }
+
+    /** 单色图标着色；彩色位图（问小布光晕、专辑封面）不要走这里。 */
+    private void tintIcon(int id, boolean night) {
+        android.widget.ImageView v = (android.widget.ImageView) findViewById(id);
+        if (v == null) return;
+        if (night) v.setColorFilter(Colors.icon(), android.graphics.PorterDuff.Mode.SRC_IN);
+        else v.clearColorFilter();
     }
 
     private void applyNightForeground(boolean night) {
-        int primary = night ? 0xFFF4EBDD
-                : getResources().getColor(R.color.text_primary);
-        int secondary = night ? 0xFFC9BBA8
-                : getResources().getColor(R.color.text_secondary);
-        int faint = night ? 0xFFA69782
-                : getResources().getColor(R.color.text_faint);
+        // 先同步全局语义色，之后新建的面板/列表会直接拿到正确颜色。
+        Colors.setNight(night);
+        int primary = Colors.primary();
+        int secondary = Colors.secondary();
+        int faint = Colors.faint();
         if (clock != null) clock.setTextColor(primary);
         if (greeting != null) greeting.setTextColor(primary);
         if (date != null) date.setTextColor(secondary);
         if (topdate != null) topdate.setTextColor(faint);
         if (footer != null) footer.setTextColor(faint);
-        // 夜间把整个内容层压一层很轻的暖黑，降低白色卡片的刺眼感；
-        // 使用 FrameLayout 的 foreground，不会拦截触摸。
+
+        // 三张普通主卡片；天气卡由 paintWeatherCard 统一管理（带随天气变色的天空 tint）
+        int[] cardIds = {R.id.card_footprint, R.id.card_quick, R.id.media_card};
+        for (int id : cardIds) {
+            swapBackground(id, night, R.drawable.card_dark, R.drawable.card_light);
+        }
+
+        // Quick 四个按钮 + 问小布胶囊 + 各类 chip / 轨道 / 导航栏
+        int[] quickIds = {R.id.btn_music, R.id.btn_apps, R.id.btn_settings, R.id.btn_about};
+        for (int id : quickIds) {
+            swapBackground(id, night, R.drawable.quick_row_dark, R.drawable.quick_row_light);
+        }
+        swapBackground(R.id.ask_bubble, night, R.drawable.ask_bubble_dark, R.drawable.ask_bubble);
+        swapBackground(R.id.weather_city, night, R.drawable.city_chip_dark, R.drawable.city_chip);
+        int[] wxChips = {R.id.wx_chip_1, R.id.wx_chip_2, R.id.wx_chip_3};
+        for (int id : wxChips) {
+            swapBackground(id, night, R.drawable.city_chip_dark, R.drawable.city_chip);
+        }
+        swapBackground(R.id.suggest_chip, night, R.drawable.suggest_chip_dark, R.drawable.suggest_chip);
+        swapBackground(R.id.seg_track, night, R.drawable.seg_track_dark, R.drawable.seg_track);
+        swapBackground(R.id.nav_pill, night, R.drawable.pill_light_dark, R.drawable.pill_light);
+        swapBackground(R.id.overlay_close, night, R.drawable.pill_light_dark, R.drawable.pill_light);
+        swapBackground(R.id.media_cover, night, R.drawable.cover_round_dark, R.drawable.cover_round);
+        int[] navIds = {R.id.nav_back, R.id.nav_home, R.id.nav_space, R.id.nav_apps};
+        for (int id : navIds) {
+            swapBackground(id, night, R.drawable.nav_icon_bg_dark, R.drawable.nav_icon_bg);
+            tintIcon(id, night);
+        }
+
+        // 分段控件：按当前选中项重设，避免夜间切换把选中态冲掉
+        if (segYear != null && segMonth != null) {
+            boolean monthMode = footprintMode == 1;
+            segYear.setBackgroundResource(monthMode ? R.drawable.seg_off
+                    : (night ? R.drawable.seg_on_dark : R.drawable.seg_on));
+            segMonth.setBackgroundResource(monthMode
+                    ? (night ? R.drawable.seg_on_dark : R.drawable.seg_on)
+                    : R.drawable.seg_off);
+            segYear.setTextColor(monthMode ? Colors.muted() : Colors.primary());
+            segMonth.setTextColor(monthMode ? Colors.primary() : Colors.muted());
+        }
+
+        // 应用列表全屏页背景
+        View ov = findViewById(R.id.overlay);
+        if (ov != null) ov.setBackgroundColor(night ? 0xFF14161A : 0xFFF2F5F4);
+
+        // 天气卡内的无 id 分隔线（纯 View + ColorDrawable）
+        View weatherCard = findViewById(R.id.card_weather);
+        if (weatherCard instanceof android.view.ViewGroup) {
+            applyDivider((android.view.ViewGroup) weatherCard, night);
+        }
+
+        // 文字 + TextView 的 drawableStart/drawableRight（Quick 图标都走这里）
+        android.view.View contentView = findViewById(android.R.id.content);
+        if (contentView != null) applyNightText(contentView);
+
+        // 天气卡背景由 paintWeatherCard 统一重建（含天空 tint），避免被上面覆盖成纯色
+        paintWeatherCard();
+        // 自绘 View 在 onDraw 里读 Colors，切换后必须手动重绘，否则要等 10 分钟天气刷新才更新
+        if (weatherIcon != null) weatherIcon.invalidate();
+        for (int i = 0; i < 3; i++) {
+            if (dayIcons[i] != null) dayIcons[i].invalidate();
+            if (dayBars[i] != null) dayBars[i].invalidate();
+        }
+        if (footprint != null) footprint.invalidate();
+
+        // 卡片自身已是深色，不再整屏压黑蒙层（会盖掉浅色文字）
         try {
             android.widget.FrameLayout content =
                     (android.widget.FrameLayout) findViewById(android.R.id.content);
-            if (content != null) {
-                content.setForeground(night
-                        ? new android.graphics.drawable.ColorDrawable(0x24000000)
-                        : null);
-            }
+            if (content != null) content.setForeground(null);
         } catch (Throwable ignored) { }
+
+        // 深色背景需要浅色状态栏图标
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            android.view.View decor = getWindow().getDecorView();
+            int flags = decor.getSystemUiVisibility();
+            if (night) flags &= ~android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            else flags |= android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            decor.setSystemUiVisibility(flags);
+        }
+    }
+
+    /** 只处理无 id 的纯占位 View，避开有 id 的分钟线 / 分段轨道等。 */
+    private void applyDivider(android.view.ViewGroup group, boolean night) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View v = group.getChildAt(i);
+            if (v.getId() == View.NO_ID && v.getClass() == View.class
+                    && v.getBackground() instanceof android.graphics.drawable.ColorDrawable) {
+                v.setBackgroundColor(Colors.divider());
+            }
+            if (v instanceof android.view.ViewGroup) applyDivider((android.view.ViewGroup) v, night);
+        }
+    }
+
+    private void applyNightText(View view) {
+        if (view instanceof TextView) {
+            TextView text = (TextView) view;
+            int color = text.getCurrentTextColor();
+            int mapped = Colors.map(color);
+            if (mapped != color) text.setTextColor(mapped);
+            // Quick 按钮的 drawableStart / drawableRight 是深色 vector，需跟随模式
+            android.graphics.drawable.Drawable[] ds = text.getCompoundDrawables();
+            for (int i = 0; i < ds.length; i++) {
+                if (ds[i] == null) continue;
+                if (Colors.isNight()) {
+                    ds[i].setColorFilter(Colors.icon(), android.graphics.PorterDuff.Mode.SRC_IN);
+                } else {
+                    ds[i].clearColorFilter();
+                }
+            }
+        }
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                applyNightText(group.getChildAt(i));
+            }
+        }
     }
 
     private void registerBackgroundReceiver() {
@@ -611,6 +725,23 @@ public class MainActivity extends Activity {
         if (!bgReceiverRegistered) return;
         try { unregisterReceiver(bgSettingsReceiver); } catch (Throwable ignored) { }
         bgReceiverRegistered = false;
+    }
+
+    /** CamWake 点亮屏幕或请求熄屏时同步待机遮罩，避免亮了仍罩一层黑。 */
+    public static void onCamWakeEvent(final String event) {
+        MainActivity a = current == null ? null : current.get();
+        if (a == null) return;
+        a.handler.post(new Runnable() {
+            @Override public void run() {
+                MainActivity a2 = current == null ? null : current.get();
+                if (a2 == null) return;
+                if ("WAKE".equals(event)) {
+                    a2.exitAmbient();
+                } else if ("SLEEP_REQUESTED".equals(event)) {
+                    a2.enterAmbient();
+                }
+            }
+        });
     }
 
     /** 控制中心改完“待机变暗”后立即同步：关掉就收起遮罩，打开就重排计时。 */
@@ -631,6 +762,27 @@ public class MainActivity extends Activity {
         if (a == null) return;
         a.handler.removeCallbacks(a.nightVolumeTick);
         a.handler.post(a.nightVolumeTick);
+    }
+
+    /** Shell 改了夜航模式：桌面重算背景并把新快照推给 Shell。 */
+    public static void onNightModeSettingChanged(Context c) {
+        MainActivity a = current == null ? null : current.get();
+        if (a != null) {
+            a.handler.post(new Runnable() {
+                @Override public void run() {
+                    MainActivity a2 = current == null ? null : current.get();
+                    if (a2 != null) a2.applyBackgroundSettings();
+                }
+            });
+        } else if (c != null) {
+            ShellStateNotifier.send(c);
+        }
+    }
+
+    /** 给 Shell 的强调色留出跟随桌面封面的入口；目前用默认蓝。 */
+    public static int currentAccent() {
+        MainActivity a = current == null ? null : current.get();
+        return a == null ? 0xFF00AEEC : a.accentNow;
     }
 
     private void applyDimPrefs() {
@@ -897,29 +1049,20 @@ public class MainActivity extends Activity {
         handleLaunchExtras(intent);
     }
 
-    private static final String[] CITY_NAMES =
-            {"本溪", "沈阳", "大连", "北京", "上海", "长春", "鞍山", "丹东"};
-    private static final String[] CITY_CODES =
-            {"101070501", "101070101", "101070201", "101010100",
-                    "101020100", "101060101", "101070301", "101070601"};
-    private static final double[][] CITY_GEO = {
-            {41.2940, 123.7650}, {41.8057, 123.4315}, {38.9140, 121.6147}, {39.9042, 116.4074},
-            {31.2304, 121.4737}, {43.8171, 125.3235}, {41.1086, 122.9946}, {40.1290, 124.3830}
-    };
+    private static final String DEFAULT_CITY_NAME = "本溪";
+    private static final String DEFAULT_CITY_CODE = "101070501";
+    private static final float DEFAULT_CITY_LAT = 41.2940f;
+    private static final float DEFAULT_CITY_LON = 123.7650f;
 
     /** 从本地配置恢复城市（默认本溪）。 */
     private void applySavedCity() {
         android.content.SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
-        String code = sp.getString("city_code", CITY_CODES[0]);
-        String name = sp.getString("city_name", CITY_NAMES[0]);
-        int idx = 0;
-        for (int i = 0; i < CITY_CODES.length; i++) {
-            if (CITY_CODES[i].equals(code)) { idx = i; break; }
-        }
-        float lat = sp.getFloat("city_lat", (float) CITY_GEO[idx][0]);
-        float lon = sp.getFloat("city_lon", (float) CITY_GEO[idx][1]);
+        String code = sp.getString("city_code", DEFAULT_CITY_CODE);
+        String name = sp.getString("city_name", DEFAULT_CITY_NAME);
+        float lat = sp.getFloat("city_lat", DEFAULT_CITY_LAT);
+        float lon = sp.getFloat("city_lon", DEFAULT_CITY_LON);
         weather.setCity(code, name, lat, lon);
-        if (weatherCity != null) weatherCity.setText(name + " \u25BE");
+        if (weatherCity != null) weatherCity.setText(name);
     }
 
     /** 和风天气 Key / Host：存在本地配置里，扫码后台页可改。 */
@@ -954,42 +1097,6 @@ public class MainActivity extends Activity {
     private void saveQWeather(String key, String host) {
         ApiConfig.put(this, "qw_key", key);
         ApiConfig.put(this, "qw_host", host);
-    }
-
-    /** 点城市名换城市：列表式选择，保存后立刻刷新。 */
-    private void showCityPicker() {
-        int checked = 0;
-        for (int i = 0; i < CITY_CODES.length; i++) {
-            if (CITY_NAMES[i].equals(weather.city)) { checked = i; break; }
-        }
-        new android.app.AlertDialog.Builder(this,
-                android.R.style.Theme_Material_Light_Dialog_Alert)
-                .setTitle("选择城市")
-                .setSingleChoiceItems(CITY_NAMES, checked, new android.content.DialogInterface.OnClickListener() {
-                    @Override public void onClick(android.content.DialogInterface d, int which) {
-                        d.dismiss();
-                        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                                .putString("city_code", CITY_CODES[which])
-                                .putString("city_name", CITY_NAMES[which])
-                                .apply();
-                        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                                .putFloat("city_lat", (float) CITY_GEO[which][0])
-                                .putFloat("city_lon", (float) CITY_GEO[which][1])
-                                .apply();
-                        weather.setCity(CITY_CODES[which], CITY_NAMES[which],
-                                CITY_GEO[which][0], CITY_GEO[which][1]);
-                        weatherCity.setText(CITY_NAMES[which] + " \u25BE");
-                        weatherMeta.setText("\u6b63\u5728\u83b7\u53d6\u2026");
-                        refreshWeather();
-                    }
-                })
-                .setNeutralButton("\u626b\u7801\u914d\u7f6e", new android.content.DialogInterface.OnClickListener() {
-                    @Override public void onClick(android.content.DialogInterface d, int which) {
-                        d.dismiss();
-                        showQrConfig();
-                    }
-                })
-                .show();
     }
 
     /** 读取系统「使用情况」并刷新足迹卡（后台线程，结果回主线程）。 */
@@ -1106,7 +1213,7 @@ public class MainActivity extends Activity {
         card.setOrientation(android.widget.LinearLayout.VERTICAL);
         card.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(0xFFFFFFFF);
+        bg.setColor(Colors.card());
         bg.setCornerRadius(dpi(30));
         card.setBackground(bg);
         card.setPadding(dpi(40), dpi(34), dpi(40), dpi(30));
@@ -1119,7 +1226,7 @@ public class MainActivity extends Activity {
         if ("\u63d0\u9192".equals(titleText)) {
             android.widget.ImageView bell = new android.widget.ImageView(this);
             bell.setImageResource(R.drawable.ic_bell);
-            bell.setColorFilter(0xFF17181A);
+            bell.setColorFilter(Colors.primary());
             bell.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
             card.addView(bell, new android.widget.LinearLayout.LayoutParams(dpi(44), dpi(44)));
         } else {
@@ -1135,7 +1242,7 @@ public class MainActivity extends Activity {
         label.setText(titleText);
         label.setTextSize(13);
         label.setLetterSpacing(0.3f);
-        label.setTextColor(0xFF9A9CA2);
+        label.setTextColor(Colors.muted());
         android.widget.LinearLayout.LayoutParams llp = new android.widget.LinearLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1146,7 +1253,7 @@ public class MainActivity extends Activity {
         msg.setText(bodyText);
         msg.setTextSize(22);
         msg.setGravity(android.view.Gravity.CENTER);
-        msg.setTextColor(0xFF17181A);
+        msg.setTextColor(Colors.primary());
         msg.setLineSpacing(dp(7), 1f);
         android.widget.LinearLayout.LayoutParams mlp = new android.widget.LinearLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1168,9 +1275,9 @@ public class MainActivity extends Activity {
             later.setText("\u518d\u7761 5 \u5206\u949f");
             later.setTextSize(15);
             later.setGravity(android.view.Gravity.CENTER);
-            later.setTextColor(0xFF17181A);
+            later.setTextColor(Colors.primary());
             android.graphics.drawable.GradientDrawable lb = new android.graphics.drawable.GradientDrawable();
-            lb.setColor(0xFFF2F1EE);
+            lb.setColor(Colors.chip());
             lb.setCornerRadius(dpi(26));
             later.setBackground(lb);
             android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
@@ -1241,7 +1348,7 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** 长按天气卡/城市名：起一个局域网小服务，屏幕显示二维码，手机扫码换城市。 */
+    /** 点城市名或长按天气卡：起一个局域网小服务，屏幕显示二维码，手机扫码换城市。 */
     private void showQrConfig() {
         if (qrOverlay != null) { hideQrConfig(); return; }
         pauseAmbientForOverlay();
@@ -1260,7 +1367,7 @@ public class MainActivity extends Activity {
                 weather.setCity(code, name, lat, lon);
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
-                        weatherCity.setText(weather.city + " \u25BE");
+                        weatherCity.setText(weather.city);
                         refreshWeather();
                     }
                 });
@@ -1323,14 +1430,11 @@ public class MainActivity extends Activity {
                 return ApiConfig.dsKey(MainActivity.this);
             }
             @Override public String deepseekBase() {
-                String b = getSharedPreferences("margin_api", MODE_PRIVATE).getString("ds_base", "");
-                return b;
+                return ApiConfig.dsBaseRaw(MainActivity.this);
             }
             @Override public void saveDeepSeek(String key, String base) {
-                getSharedPreferences("margin_api", MODE_PRIVATE).edit()
-                        .putString("ds_key", key == null ? "" : key.trim())
-                        .putString("ds_base", base == null ? "" : base.trim())
-                        .apply();
+                ApiConfig.put(MainActivity.this, "ds_key", key);
+                ApiConfig.put(MainActivity.this, "ds_base", base);
             }
         });
         String ip = ConfigServer.localIpAddress();
@@ -1347,7 +1451,7 @@ public class MainActivity extends Activity {
         card.setOrientation(android.widget.LinearLayout.VERTICAL);
         card.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(0xFFFFFFFF);
+        bg.setColor(Colors.card());
         bg.setCornerRadius(dpi(28));
         card.setBackground(bg);
         card.setPadding(dpi(28), dpi(24), dpi(28), dpi(22));
@@ -1360,13 +1464,13 @@ public class MainActivity extends Activity {
         title.setText("扫码配置");
         title.setTextSize(20);
         title.setTypeface(Fonts.serif(this), android.graphics.Typeface.ITALIC);
-        title.setTextColor(0xFF17181A);
+        title.setTextColor(Colors.primary());
         card.addView(title);
 
         android.widget.TextView sub = new android.widget.TextView(this);
         sub.setText("手机连同一个 Wi-Fi，扫码后点城市即时生效");
         sub.setTextSize(12);
-        sub.setTextColor(0xFF8E9096);
+        sub.setTextColor(Colors.faint());
         sub.setGravity(android.view.Gravity.CENTER);
         android.widget.LinearLayout.LayoutParams slp = new android.widget.LinearLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1711,6 +1815,16 @@ public class MainActivity extends Activity {
     private void enterAmbient() {
         if (aurora != null) aurora.setPaused(true);
         handler.removeCallbacks(ticker);
+        // 进入待机即请 CamWake 在亮屏下开始画面监测（动态背景已暂停，帧差不被污染）；
+        // 总开关关闭时跳过；有人靠近触发 WAKE 时由 CamWake 自动回收，这里超时只是兜底。
+        if (com.margin.home.Settings.getBool(this, com.margin.home.Settings.KEY_MOTION_WAKE, true)) {
+            try {
+                CamWakeReceiver.requestMonitor(this, true,
+                        CamWakeReceiver.EXTERNAL_MONITOR_DURATION_MS);
+            } catch (Throwable t) {
+                android.util.Log.w("CamWakeReceiver", "requestMonitor failed", t);
+            }
+        }
         if (ambientScrim == null) {
             ambientScrim = new View(this);
             ambientScrim.setBackgroundColor(0x66000000);
@@ -1733,6 +1847,12 @@ public class MainActivity extends Activity {
     private void exitAmbient() {
         if (ambientScrim == null || ambientScrim.getVisibility() != View.VISIBLE) return;
         if (aurora != null) aurora.setPaused(false);
+        // 退出待机（用户轻点或 WAKE 事件）：立即撤回外部监测请求，释放相机。
+        try {
+            CamWakeReceiver.requestMonitor(this, false, 0L);
+        } catch (Throwable t) {
+            android.util.Log.w("CamWakeReceiver", "requestMonitor(false) failed", t);
+        }
         ambientScrim.animate().alpha(0f).setDuration(260).withEndAction(new Runnable() {
             @Override public void run() {
                 if (ambientScrim != null) ambientScrim.setVisibility(View.GONE);
@@ -1762,11 +1882,9 @@ public class MainActivity extends Activity {
                 boolean enabled = com.margin.home.Settings.getBool(MainActivity.this,
                         com.margin.home.Settings.KEY_MUSIC_NIGHT_VOL, false);
                 int level = com.margin.home.Settings.getInt(MainActivity.this,
-                        com.margin.home.Settings.KEY_MUSIC_NIGHT_VOLUME, 3);
-                String startS = com.margin.home.Settings.getString(MainActivity.this,
-                        com.margin.home.Settings.KEY_MUSIC_NIGHT_START, "22:30");
-                String endS = com.margin.home.Settings.getString(MainActivity.this,
-                        com.margin.home.Settings.KEY_MUSIC_NIGHT_END, "06:30");
+                        com.margin.home.Settings.KEY_MUSIC_NIGHT_VOLUME, 4);
+                String startS = NightMode.start(MainActivity.this);
+                String endS = NightMode.end(MainActivity.this);
 
                 android.media.AudioManager am =
                         (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
@@ -1777,8 +1895,8 @@ public class MainActivity extends Activity {
                 java.util.Calendar now = java.util.Calendar.getInstance();
                 int minutes = now.get(java.util.Calendar.HOUR_OF_DAY) * 60
                         + now.get(java.util.Calendar.MINUTE);
-                int sMin = parseHm(startS, 22 * 60 + 30);
-                int eMin = parseHm(endS, 6 * 60 + 30);
+                int sMin = parseHm(startS, 22 * 60);
+                int eMin = parseHm(endS, 7 * 60);
                 boolean inRange = sMin > eMin
                         ? (minutes >= sMin || minutes < eMin)
                         : (minutes >= sMin && minutes < eMin);
@@ -2005,11 +2123,11 @@ public class MainActivity extends Activity {
         } else if (listening) {
             title = "语音待命";
             sub = "说「小布小布」唤醒";
-            color = 0xFF5F6167;
+            color = Colors.secondary();
         } else {
             title = "语音未启动";
             sub = "检查唤醒服务";
-            color = 0xFF8E9096;
+            color = Colors.faint();
         }
         if (!title.equals(voiceTitle.getText().toString())) {
             voiceTitle.setText(title);
@@ -2117,17 +2235,19 @@ public class MainActivity extends Activity {
         else if (code == 2 || code == 3) sky = 0xFF6E8CB8;
 
         float r = dp(24);
+        boolean night = aurora != null && isNightMode(aurora.getMode());
         android.graphics.drawable.GradientDrawable base =
                 new android.graphics.drawable.GradientDrawable(
                         android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                        new int[]{0xFFFFFFFF, 0xFFFCFCFA});
+                        night ? new int[]{0xFF25282D, 0xFF1B1D21}
+                                : new int[]{0xFFFFFFFF, 0xFFFCFCFA});
         base.setCornerRadius(r);
-        base.setStroke((int) dp(1), 0x0E000000);
+        base.setStroke((int) dp(1), night ? 0x20FFFFFF : 0x0E000000);
 
         android.graphics.drawable.GradientDrawable tint =
                 new android.graphics.drawable.GradientDrawable(
                         android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                        new int[]{PaletteUtil.withAlpha(sky, 0.20f), 0x00FFFFFF});
+                        new int[]{PaletteUtil.withAlpha(sky, night ? 0.12f : 0.20f), 0x00FFFFFF});
         tint.setCornerRadius(r);
 
         android.graphics.drawable.LayerDrawable layers =
@@ -2146,27 +2266,48 @@ public class MainActivity extends Activity {
                     @Override public void run() {
                         weatherTemp.setText(weather.temp);
                         weatherDesc.setText(weather.desc);
-                        weatherCity.setText(weather.city + " \u25BE");
+                        weatherCity.setText(weather.city);
                         weatherIcon.setCode(weather.code);
-                        StringBuilder meta = new StringBuilder();
-                        if (!weather.humidity.isEmpty()) meta.append("\u6e7f\u5ea6 ").append(weather.humidity);
-                        if (!weather.wind.isEmpty()) {
-                            if (meta.length() > 0) meta.append("  \u00b7  ");
-                            meta.append(weather.wind);
+                        // 三项指标：有数据才显示，整行都为空时连行一起隐藏
+                        String air = !weather.airCategory.isEmpty()
+                                ? weather.airCategory
+                                : (!weather.quality.isEmpty() ? weather.quality : "");
+                        boolean hasHumidity = !weather.humidity.isEmpty();
+                        boolean hasWind = !weather.wind.isEmpty();
+                        boolean hasAir = !air.isEmpty();
+                        if (wxChipsRow != null) {
+                            wxChipsRow.setVisibility(
+                                    (hasHumidity || hasWind || hasAir) ? View.VISIBLE : View.GONE);
                         }
-                        if (!weather.quality.isEmpty()) {
+                        showChip(wxChip1, hasHumidity, "\u6e7f\u5ea6 " + weather.humidity);
+                        showChip(wxChip2, hasWind, "\u98ce\u529b " + weather.wind);
+                        showChip(wxChip3, hasAir, "\u7a7a\u6c14 " + air);
+                        // 补充行：体感 / 降水 / 紫外线 / 空气质量数值
+                        StringBuilder meta = new StringBuilder();
+                        if (!weather.feelsLike.isEmpty()) {
+                            meta.append("\u4f53\u611f ").append(weather.feelsLike).append("\u00b0");
+                        }
+                        if (!weather.popToday.isEmpty() && !"0".equals(weather.popToday)) {
                             if (meta.length() > 0) meta.append("  \u00b7  ");
-                            meta.append(weather.quality);
+                            meta.append("\u964d\u6c34 ").append(weather.popToday).append("%");
+                        }
+                        if (!weather.uvToday.isEmpty()) {
+                            if (meta.length() > 0) meta.append("  \u00b7  ");
+                            meta.append("\u7d2b\u5916\u7ebf ").append(weather.uvToday);
+                        }
+                        if (!weather.airAqi.isEmpty()) {
+                            if (meta.length() > 0) meta.append("  \u00b7  ");
+                            meta.append("AQI ").append(weather.airAqi);
                         }
                         if (!ok) {
                             meta.setLength(0);
                             meta.append("\u6682\u65f6\u79bb\u7ebf\uff0c\u7a0d\u540e\u91cd\u8bd5");
                         }
-                        if (meta.length() == 0) {
-                            meta.append(ok ? "Open-Meteo \u5b9e\u65f6 \u00b7 \u65e0\u6e7f\u5ea6/\u7a7a\u6c14\u6570\u636e"
-                                    : "\u6e7f\u5ea6 --  \u00b7  \u98ce\u529b --");
+                        // 没有补充信息就整行隐藏，不暴露数据源等技术字样
+                        if (weatherMeta != null) {
+                            weatherMeta.setVisibility(meta.length() == 0 ? View.GONE : View.VISIBLE);
+                            setText(weatherMeta, meta.toString());
                         }
-                        weatherMeta.setText(meta.toString());
                         bindForecast();
                         paintWeatherCard();
                         // 天气回来后马上补一次问候副标题和建议（不必等 ticker 的 15s 周期）
@@ -2242,10 +2383,14 @@ public class MainActivity extends Activity {
         footprintMode = month ? 1 : 0;
         footprint.setMode(month);
         if (fpRange != null) fpRange.setText(month ? "近 30 天" : "近半年");
-        segYear.setBackgroundResource(month ? R.drawable.seg_off : R.drawable.seg_on);
-        segMonth.setBackgroundResource(month ? R.drawable.seg_on : R.drawable.seg_off);
-        segYear.setTextColor(month ? 0xFF767880 : 0xFF17181A);
-        segMonth.setTextColor(month ? 0xFF17181A : 0xFF767880);
+        boolean night = Colors.isNight();
+        segYear.setBackgroundResource(month ? R.drawable.seg_off
+                : (night ? R.drawable.seg_on_dark : R.drawable.seg_on));
+        segMonth.setBackgroundResource(month
+                ? (night ? R.drawable.seg_on_dark : R.drawable.seg_on)
+                : R.drawable.seg_off);
+        segYear.setTextColor(month ? Colors.muted() : Colors.primary());
+        segMonth.setTextColor(month ? Colors.primary() : Colors.muted());
     }
 
     /** 打开 md3Music（改造版「MD3Music」），没装则回落到应用抽屉。 */
@@ -2265,6 +2410,17 @@ public class MainActivity extends Activity {
         toast("还没有安装「MD3Music」");
     }
 
+    private static void setText(TextView v, String value) {
+        if (v != null && !value.equals(v.getText().toString())) v.setText(value);
+    }
+
+    /** 指标胶囊：有数据才占位，避免整行 "--"。 */
+    private static void showChip(TextView chip, boolean has, String value) {
+        if (chip == null) return;
+        chip.setVisibility(has ? View.VISIBLE : View.GONE);
+        setText(chip, value);
+    }
+
     private void bindForecast() {
         if (weatherHiLo != null) {
             weatherHiLo.setText(String.format(Locale.US, "%d\u00b0 / %d\u00b0",
@@ -2278,9 +2434,10 @@ public class MainActivity extends Activity {
         if (lo > hi) { lo = 0; hi = 1; }
         String[] fixed = {"今天", "明天", "后天"};
         for (int i = 0; i < 3; i++) {
-            dayNames[i].setText(fixed[i]);
+            setText(dayNames[i], fixed[i]);
             dayIcons[i].setCode(weather.dayCode[i] >= 0 ? weather.dayCode[i] : weather.code);
-            dayTemps[i].setText(String.format(Locale.US, "%d°", Math.round(weather.dayMax[i])));
+            setText(dayTemps[i], String.format(Locale.US, "%d/%d°",
+                    Math.round(weather.dayMax[i]), Math.round(weather.dayMin[i])));
             dayBars[i].setRange(weather.dayMin[i], weather.dayMax[i], lo, hi);
         }
     }
@@ -2372,7 +2529,7 @@ public class MainActivity extends Activity {
                         android.content.res.ColorStateList.valueOf(color));
                 mediaProgress.setProgressBackgroundTintList(
                         android.content.res.ColorStateList.valueOf(
-                                PaletteUtil.withAlpha(0xFF17181A, 0.12f)));
+                                PaletteUtil.withAlpha(Colors.primary(), 0.12f)));
             }
             if (minuteLine != null) {
                 minuteLine.setBackgroundColor(PaletteUtil.withAlpha(color, 0.32f));

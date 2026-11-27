@@ -15,7 +15,8 @@ public class WaveBarsView extends View {
     private float phase = 0f;
     private ValueAnimator anim;
     private long lastPaintAt;
-    private int color = 0xFF17181A;
+    private int color = Colors.primary();
+    private boolean colorOverridden = false;   // 外部显式设色时不再跟随夜间模式
     /** 有真实麦克风电平时优先跟随它，否则退化成匀速波浪。 */
     private boolean useMic = false;
     private float mic = 0f;
@@ -31,6 +32,7 @@ public class WaveBarsView extends View {
 
     public void setBarColor(int c) {
         color = c;
+        colorOverridden = true;
         paint.setColor(c);
         invalidate();
     }
@@ -61,6 +63,8 @@ public class WaveBarsView extends View {
     @Override protected void onDraw(Canvas canvas) {
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
+        // 未显式设色时每帧跟随语义色，夜航切换后下一帧自动生效。
+        if (!colorOverridden) paint.setColor(Colors.primary());
         int bars = 5;
         float gap = w / (float) bars;
         float barW = Math.max(2f, gap * 0.34f);

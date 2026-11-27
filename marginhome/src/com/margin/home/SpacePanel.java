@@ -60,7 +60,7 @@ public class SpacePanel extends FrameLayout {
         this.ctx = c;
         this.data = data;
         setClickable(true);
-        setBackgroundColor(0xE6F7F6F2);
+        setBackgroundColor(Colors.surface());
 
         AuroraView aurora = new AuroraView(c);
         aurora.setAlpha(0.85f);
@@ -96,14 +96,14 @@ public class SpacePanel extends FrameLayout {
         title.setText("\u5c0f\u5e03\u7a7a\u95f4");
         title.setTextSize(38);
         title.setTypeface(Fonts.serif(c), android.graphics.Typeface.ITALIC);
-        title.setTextColor(0xFF17181A);
+        title.setTextColor(Colors.primary());
         titles.addView(title);
 
         TextView sub = new TextView(c);
         sub.setText(headerLine());
         sub.setTextSize(11);
         sub.setLetterSpacing(0.1f);
-        sub.setTextColor(0xFF8E9096);
+        sub.setTextColor(Colors.faint());
         sub.setTypeface(android.graphics.Typeface.MONOSPACE);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -112,13 +112,13 @@ public class SpacePanel extends FrameLayout {
 
         android.widget.ImageView close = new android.widget.ImageView(c);
         close.setImageResource(R.drawable.ic_close);
-        close.setColorFilter(0xFF5F6167);
+        close.setColorFilter(Colors.secondary());
         close.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
         close.setPadding(dp(12), dp(12), dp(12), dp(12));
         GradientDrawable cb = new GradientDrawable();
         cb.setShape(GradientDrawable.OVAL);
-        cb.setColor(0xFFFFFFFF);
-        cb.setStroke(dp(1), 0x14000000);
+        cb.setColor(Colors.card());
+        cb.setStroke(dp(1), Colors.divider());
         close.setBackground(cb);
         close.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { if (data.onClose != null) data.onClose.run(); }
@@ -385,7 +385,7 @@ public class SpacePanel extends FrameLayout {
         final LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(22), dp(18), dp(22), dp(16));
-        card.setBackground(cardBg(0xFFFFFFFF, 0x14000000));
+        card.setBackground(cardBg(Colors.card(), Colors.divider()));
 
         if (data.todoItems.isEmpty()) {
             fillTodoEmpty(card);
@@ -429,7 +429,7 @@ public class SpacePanel extends FrameLayout {
         final TextView label = new TextView(ctx);
         label.setText(t.label);
         label.setTextSize(14);
-        label.setTextColor(0xFF17181A);
+        label.setTextColor(Colors.primary());
         label.setSingleLine(true);
         label.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(label, new LinearLayout.LayoutParams(0,
@@ -469,7 +469,7 @@ public class SpacePanel extends FrameLayout {
         card.setGravity(Gravity.CENTER);
         android.widget.ImageView plus = new android.widget.ImageView(ctx);
         plus.setImageResource(R.drawable.ic_plus);
-        plus.setColorFilter(0xFFB9BBC2);
+        plus.setColorFilter(Colors.muted());
         plus.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
         plus.setPadding(dp(16), dp(16), dp(16), dp(16));
         GradientDrawable ring = new GradientDrawable();
@@ -482,7 +482,7 @@ public class SpacePanel extends FrameLayout {
         TextView empty = new TextView(ctx);
         empty.setText("\u8fd8\u6ca1\u6709\u5f85\u529e");
         empty.setTextSize(14);
-        empty.setTextColor(0xFF5F6167);
+        empty.setTextColor(Colors.secondary());
         empty.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -505,7 +505,7 @@ public class SpacePanel extends FrameLayout {
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setPadding(dp(18), dp(14), dp(18), dp(14));
-        card.setBackground(cardBg(0xFFFFFFFF, 0x14000000));
+        card.setBackground(cardBg(Colors.card(), Colors.divider()));
 
         FrameLayout artWrap = new FrameLayout(ctx);
         GradientDrawable ab = new GradientDrawable();
@@ -540,7 +540,7 @@ public class SpacePanel extends FrameLayout {
         TextView title = new TextView(ctx);
         title.setText(data.songTitle.isEmpty() ? "\u6ca1\u5728\u64ad\u653e" : data.songTitle);
         title.setTextSize(15);
-        title.setTextColor(0xFF17181A);
+        title.setTextColor(Colors.primary());
         title.setSingleLine(true);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         texts.addView(title);
@@ -548,7 +548,7 @@ public class SpacePanel extends FrameLayout {
         TextView sub = new TextView(ctx);
         sub.setText(data.songTitle.isEmpty() ? "\u8bf4\u300c\u653e\u9996\u6b4c\u300d" : data.songArtist);
         sub.setTextSize(12);
-        sub.setTextColor(0xFF8E9096);
+        sub.setTextColor(Colors.faint());
         sub.setSingleLine(true);
         texts.addView(sub);
 
@@ -560,13 +560,13 @@ public class SpacePanel extends FrameLayout {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(18), dp(14), dp(18), dp(12));
-        card.setBackground(cardBg(0xFFFFFFFF, 0x14000000));
+        card.setBackground(cardBg(Colors.card(), Colors.divider()));
 
         if (data.prefs.isEmpty()) {
             TextView empty = new TextView(ctx);
             empty.setText("\u8fd8\u6ca1\u8bb0\u4f4f\u4ec0\u4e48\u3002\u7528\u5f97\u591a\u4e86\uff0c\u6211\u4f1a\u6162\u6162\u8bb0\u4f4f\u4f60\u7684\u504f\u597d\u3002");
             empty.setTextSize(12);
-            empty.setTextColor(0xFF8E9096);
+            empty.setTextColor(Colors.faint());
             empty.setLineSpacing(dp(4), 1f);
             card.addView(empty);
         } else {
@@ -574,9 +574,9 @@ public class SpacePanel extends FrameLayout {
                 TextView chip = new TextView(ctx);
                 chip.setText(data.prefs.get(i));
                 chip.setTextSize(12);
-                chip.setTextColor(0xFF3A3C42);
+                chip.setTextColor(Colors.body());
                 GradientDrawable bg = new GradientDrawable();
-                bg.setColor(0xFFF6F5F2);
+                bg.setColor(Colors.chip());
                 bg.setCornerRadius(dp(11));
                 chip.setBackground(bg);
                 chip.setPadding(dp(11), dp(6), dp(11), dp(6));
@@ -594,7 +594,7 @@ public class SpacePanel extends FrameLayout {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setPadding(dp(10), dp(10), dp(10), dp(10));
-        card.setBackground(cardBg(0xFFFFFFFF, 0x14000000));
+        card.setBackground(cardBg(Colors.card(), Colors.divider()));
 
         card.addView(quickButton("\u8bf4\u4e00\u53e5", data.onAsk),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -612,9 +612,9 @@ public class SpacePanel extends FrameLayout {
         v.setTextSize(12);
         v.setGravity(Gravity.CENTER);
         v.setPadding(0, dp(10), 0, dp(10));
-        v.setTextColor(0xFF3A3C42);
+        v.setTextColor(Colors.body());
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFFF6F5F2);
+        bg.setColor(Colors.chip());
         bg.setCornerRadius(dp(14));
         v.setBackground(bg);
         v.setOnClickListener(new View.OnClickListener() {

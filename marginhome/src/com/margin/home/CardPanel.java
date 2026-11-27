@@ -31,7 +31,7 @@ public class CardPanel extends FrameLayout {
         this.ctx = c;
         this.handler = h;
         setClickable(true);
-        setBackgroundColor(0xE6F7F6F2);
+        setBackgroundColor(Colors.surface());
         setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { dismiss(); }
         });
@@ -39,9 +39,9 @@ public class CardPanel extends FrameLayout {
         card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFAFFFFFF);
+        bg.setColor(Colors.card());
         bg.setCornerRadius(dp(28));
-        bg.setStroke(dp(1), 0x14000000);
+        bg.setStroke(dp(1), Colors.divider());
         card.setBackground(bg);
         card.setElevation(dp(14));
         card.setPadding(dp(32), dp(26), dp(32), dp(22));
@@ -63,7 +63,7 @@ public class CardPanel extends FrameLayout {
             TextView t = new TextView(ctx);
             t.setText(title);
             t.setTextSize(25);
-            t.setTextColor(0xFF17181A);
+            t.setTextColor(Colors.primary());
             t.setTypeface(Fonts.serif(ctx), android.graphics.Typeface.ITALIC);
             card.addView(t);
         }
@@ -71,7 +71,7 @@ public class CardPanel extends FrameLayout {
             TextView s = new TextView(ctx);
             s.setText(sub);
             s.setTextSize(11);
-            s.setTextColor(0xFF8E9096);
+            s.setTextColor(Colors.faint());
             s.setLetterSpacing(0.08f);
             s.setTypeface(android.graphics.Typeface.MONOSPACE);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -81,7 +81,7 @@ public class CardPanel extends FrameLayout {
         }
 
         View divider = new View(ctx);
-        divider.setBackgroundColor(0x0F000000);
+        divider.setBackgroundColor(Colors.divider());
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
         dlp.topMargin = dp(16);
@@ -113,7 +113,7 @@ public class CardPanel extends FrameLayout {
             TextView fallback = new TextView(ctx);
             fallback.setText(opt(spec, "fallback", "没有内容"));
             fallback.setTextSize(15);
-            fallback.setTextColor(0xFF3A3C42);
+            fallback.setTextColor(Colors.body());
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.topMargin = dp(10);
@@ -152,7 +152,7 @@ public class CardPanel extends FrameLayout {
         v.setText(opt(b, "value", "--"));
         v.setTextSize(44);
         v.setIncludeFontPadding(false);
-        v.setTextColor(0xFF17181A);
+        v.setTextColor(Colors.primary());
         v.setTypeface(Fonts.serif(ctx));
         col.addView(v);
 
@@ -161,7 +161,7 @@ public class CardPanel extends FrameLayout {
             TextView l = new TextView(ctx);
             l.setText(label);
             l.setTextSize(11);
-            l.setTextColor(0xFF8E9096);
+            l.setTextColor(Colors.faint());
             l.setLetterSpacing(0.1f);
             col.addView(l);
         }
@@ -181,14 +181,14 @@ public class CardPanel extends FrameLayout {
             TextView k = new TextView(ctx);
             k.setText(pair.optString(0, ""));
             k.setTextSize(12);
-            k.setTextColor(0xFF8E9096);
+            k.setTextColor(Colors.faint());
             row.addView(k, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             TextView v = new TextView(ctx);
             v.setText(pair.optString(1, ""));
             v.setTextSize(14);
-            v.setTextColor(0xFF17181A);
+            v.setTextColor(Colors.primary());
             row.addView(v);
         }
     }
@@ -222,7 +222,7 @@ public class CardPanel extends FrameLayout {
             TextView t = new TextView(ctx);
             t.setText(it.optString("t", ""));
             t.setTextSize(15);
-            t.setTextColor(0xFF17181A);
+            t.setTextColor(Colors.primary());
             texts.addView(t);
 
             String d = it.optString("d", "");
@@ -230,7 +230,7 @@ public class CardPanel extends FrameLayout {
                 TextView sub = new TextView(ctx);
                 sub.setText(d);
                 sub.setTextSize(12);
-                sub.setTextColor(0xFF6C6F76);
+                sub.setTextColor(Colors.secondary());
                 texts.addView(sub);
             }
 
@@ -239,7 +239,7 @@ public class CardPanel extends FrameLayout {
                 TextView r = new TextView(ctx);
                 r.setText(right);
                 r.setTextSize(14);
-                r.setTextColor(0xFF17181A);
+                r.setTextColor(Colors.primary());
                 row.addView(r);
             }
         }
@@ -251,7 +251,7 @@ public class CardPanel extends FrameLayout {
         TextView t = new TextView(ctx);
         t.setText(text);
         t.setTextSize(14);
-        t.setTextColor(0xFF3A3C42);
+        t.setTextColor(Colors.body());
         t.setLineSpacing(dp(5), 1f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -279,13 +279,13 @@ public class CardPanel extends FrameLayout {
             TextView label = new TextView(ctx);
             label.setText(it.optString("label", ""));
             label.setTextSize(12);
-            label.setTextColor(0xFF6C6F76);
+            label.setTextColor(Colors.secondary());
             row.addView(label, new LinearLayout.LayoutParams(dp(64),
                     ViewGroup.LayoutParams.WRAP_CONTENT));
 
             FrameLayout track = new FrameLayout(ctx);
             GradientDrawable tb = new GradientDrawable();
-            tb.setColor(0xFFF0EEEA);
+            tb.setColor(Colors.chip());
             tb.setCornerRadius(dp(4));
             track.setBackground(tb);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, dp(8), 1f);
@@ -305,7 +305,7 @@ public class CardPanel extends FrameLayout {
             TextView val = new TextView(ctx);
             val.setText(it.optString("text", value + "%"));
             val.setTextSize(12);
-            val.setTextColor(0xFF3A3C42);
+            val.setTextColor(Colors.body());
             row.addView(val, new LinearLayout.LayoutParams(dp(64),
                     ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -339,10 +339,10 @@ public class CardPanel extends FrameLayout {
             TextView chip = new TextView(ctx);
             chip.setText(text);
             chip.setTextSize(12);
-            chip.setTextColor(0xFF3A3C42);
+            chip.setTextColor(Colors.body());
             chip.setPadding(dp(12), dp(7), dp(12), dp(7));
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(0xFFF6F5F2);
+            bg.setColor(Colors.chip());
             bg.setCornerRadius(dp(12));
             chip.setBackground(bg);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -367,10 +367,10 @@ public class CardPanel extends FrameLayout {
             TextView btn = new TextView(ctx);
             btn.setText(it.optString("label", "好"));
             btn.setTextSize(13);
-            btn.setTextColor(0xFF17181A);
+            btn.setTextColor(Colors.primary());
             btn.setGravity(Gravity.CENTER);
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(0xFFF3F2EE);
+            bg.setColor(Colors.chip());
             bg.setCornerRadius(dp(16));
             btn.setBackground(bg);
             btn.setPadding(dp(16), dp(11), dp(16), dp(11));
