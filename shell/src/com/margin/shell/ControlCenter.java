@@ -20,6 +20,9 @@ import android.widget.TextView;
 
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * 控制中心面板（v6）。
  *
@@ -38,12 +41,18 @@ import org.json.JSONObject;
 public class ControlCenter extends ControlPanel {
 
     private static final String TAG = "ControlCenter";
-    private static final int ACCENT = 0xFF0080FF;
-    private static final int PANEL = 0xCEF5F6F7;
-    private static final int CARD = 0xFFFFFFFF;
-    private static final int INK = 0xFF1A1A1A;
-    private static final int SUB = 0xFF6B7280;
-    private static final int TRACK = 0x14000000;
+
+    private ShellState theme;
+    private TextView modeBtn;
+    private final List<TileRef> tiles = new ArrayList<TileRef>();
+
+    private static final class TileRef {
+        LinearLayout btn;
+        ImageView icon;
+        TextView cap;
+        int idx = -1;
+        boolean on;
+    }
 
     private final Context ctx;
     private final LinearLayout sheet;
@@ -76,15 +85,16 @@ public class ControlCenter extends ControlPanel {
 
     @Override public void setOnHide(OnHide cb) { onHide = cb; }
 
-    public ControlCenter(Context c) {
+    public ControlCenter(Context c, ShellState initialState) {
         super(c);
         this.ctx = c;
+        this.theme = initialState == null ? ShellState.defaults() : initialState;
         setLayoutParams(new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         setVisibility(GONE);
 
         backdrop = new ImageView(c);
         backdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        backdrop.setBackgroundColor(0x8C000000);
+        backdrop.setBackgroundColor(theme.scrim());
         backdrop.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { hide(); }
         });
@@ -95,7 +105,7 @@ public class ControlCenter extends ControlPanel {
         sheet.setClipChildren(false);
         sheet.setClipToPadding(false);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(PANEL);
+        bg.setColor(theme.surface());
         bg.setCornerRadii(new float[]{0, 0, 0, 0, dp(24), dp(24), dp(24), dp(24)});
         sheet.setBackground(bg);
         sheet.setPadding(dp(30), dp(16), dp(30), dp(16));
@@ -110,21 +120,39 @@ public class ControlCenter extends ControlPanel {
         TextView time = new TextView(c);
         time.setText(android.text.format.DateFormat.format("HH:mm", System.currentTimeMillis()));
         time.setTextSize(34);
-        time.setTextColor(INK);
+        time.setTextColor(theme.ink());
         time.setIncludeFontPadding(false);
         time.setTypeface(Fonts.sans(c), Typeface.BOLD);
+        time.setTag("text:ink");
         head.addView(time);
 
         TextView dateTv = new TextView(c);
         dateTv.setText(android.text.format.DateFormat.format("M月d日 EEEE",
                 System.currentTimeMillis()));
         dateTv.setTextSize(14);
-        dateTv.setTextColor(SUB);
+        dateTv.setTextColor(theme.sub());
+        dateTv.setTag("text:sub");
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         dlp.leftMargin = dp(16);
         dlp.bottomMargin = dp(3);
         head.addView(dateTv, dlp);
+
+        modeBtn = new TextView(c);
+        modeBtn.setTextSize(13);
+        modeBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+        modeBtn.setTypeface(Fonts.sans(c));
+        modeBtn.setTag("mode:button");
+        modeBtn.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                Bridge.setNightMode(ctx, ShellState.nextMode(theme.mode));
+            }
+        });
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        mlp.leftMargin = dp(12);
+        mlp.bottomMargin = dp(3);
+        head.addView(modeBtn, mlp);
 
         head.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1f));
 
@@ -150,7 +178,8 @@ public class ControlCenter extends ControlPanel {
         LinearLayout music = new LinearLayout(c);
         music.setOrientation(LinearLayout.VERTICAL);
         music.setPadding(dp(24), dp(22), dp(24), dp(18));
-        music.setBackground(roundBg(CARD, 18));
+        music.setBackground(roundBg(theme.card(), 18));
+        music.setTag("bg:card");
         music.setElevation(dp(6));
 
         LinearLayout row = new LinearLayout(c);
@@ -161,17 +190,19 @@ public class ControlCenter extends ControlPanel {
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         GradientDrawable cb = new GradientDrawable();
         cb.setCornerRadius(dp(14));
-        cb.setColor(0xFFE9EBEF);
+        cb.setColor(theme.coverPlaceholder());
         cover.setBackground(cb);
         cover.setClipToOutline(true);
+        cover.setTag("bg:cover");
         android.widget.FrameLayout coverBox = new android.widget.FrameLayout(c);
         coverBox.addView(cover, new android.widget.FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         coverEmpty = new ImageView(c);
         coverEmpty.setImageResource(R.drawable.ic_music);
-        coverEmpty.setColorFilter(0xFFB4B8BE);
+        coverEmpty.setColorFilter(theme.coverEmptyIcon());
         coverEmpty.setScaleType(ImageView.ScaleType.CENTER);
         coverEmpty.setPadding(dp(32), dp(32), dp(32), dp(32));
+        coverEmpty.setTag("icon:coverEmpty");
         coverBox.addView(coverEmpty, new android.widget.FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         row.addView(coverBox, new LinearLayout.LayoutParams(dp(120), dp(120)));
@@ -187,16 +218,18 @@ public class ControlCenter extends ControlPanel {
         eyebrow = new TextView(c);
         eyebrow.setText("MD3Music");
         eyebrow.setTextSize(15);
-        eyebrow.setTextColor(SUB);
+        eyebrow.setTextColor(theme.sub());
         eyebrow.setTypeface(Fonts.sans(c));
+        eyebrow.setTag("text:eyebrow");
         texts.addView(eyebrow);
 
         trackTitle = new TextView(c);
         trackTitle.setTextSize(24);
-        trackTitle.setTextColor(INK);
+        trackTitle.setTextColor(theme.ink());
         trackTitle.setTypeface(Fonts.sans(c), Typeface.BOLD);
         trackTitle.setText("未播放");
         trackTitle.setSingleLine(true);
+        trackTitle.setTag("text:ink");
         trackTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams ttlp = new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
@@ -205,9 +238,10 @@ public class ControlCenter extends ControlPanel {
 
         trackArtist = new TextView(c);
         trackArtist.setTextSize(13);
-        trackArtist.setTextColor(SUB);
+        trackArtist.setTextColor(theme.sub());
         trackArtist.setText("MD3Music");
         trackArtist.setSingleLine(true);
+        trackArtist.setTag("text:sub");
         trackArtist.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams tap = new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
@@ -246,9 +280,10 @@ public class ControlCenter extends ControlPanel {
         elapsed = new TextView(c);
         elapsed.setText("0:00");
         elapsed.setTextSize(10);
-        elapsed.setTextColor(SUB);
+        elapsed.setTextColor(theme.sub());
         elapsed.setTypeface(Typeface.MONOSPACE);
         elapsed.setGravity(Gravity.RIGHT);
+        elapsed.setTag("text:sub");
         prow.addView(elapsed, new LinearLayout.LayoutParams(dp(40),
                 LayoutParams.WRAP_CONTENT));
 
@@ -257,8 +292,8 @@ public class ControlCenter extends ControlPanel {
         progress.setProgress(0);
         progress.setPadding(0, 0, 0, 0);
         try {
-            progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
-            progress.setProgressBackgroundTintList(ColorStateList.valueOf(0x1A000000));
+            progress.setProgressTintList(ColorStateList.valueOf(theme.accent()));
+            progress.setProgressBackgroundTintList(ColorStateList.valueOf(theme.track()));
         } catch (Throwable ignored) { }
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(0, dp(4), 1f);
         glp.leftMargin = dp(12);
@@ -268,9 +303,10 @@ public class ControlCenter extends ControlPanel {
         total = new TextView(c);
         total.setText("0:00");
         total.setTextSize(10);
-        total.setTextColor(SUB);
+        total.setTextColor(theme.sub());
         total.setTypeface(Typeface.MONOSPACE);
         total.setGravity(Gravity.LEFT);
+        total.setTag("text:sub");
         prow.addView(total, new LinearLayout.LayoutParams(dp(40),
                 LayoutParams.WRAP_CONTENT));
 
@@ -293,9 +329,9 @@ public class ControlCenter extends ControlPanel {
         brightness.setSuffix("%");
         brightness.setVertical(true);
         brightness.setThickness(84, 12);
-        brightness.setAccent(0xFFFFFFFF);
-        brightness.setTrackColor(TRACK);
-        brightness.setValueColor(SUB);
+        brightness.setAccent(theme.night ? theme.icon() : 0xFFFFFFFF);
+        brightness.setTrackColor(theme.track());
+        brightness.setValueColor(theme.sub());
         try {
             int sysB = android.provider.Settings.System.getInt(c.getContentResolver(),
                     android.provider.Settings.System.SCREEN_BRIGHTNESS, 180);
@@ -323,9 +359,9 @@ public class ControlCenter extends ControlPanel {
         volume.setSuffix("%");
         volume.setVertical(true);
         volume.setThickness(84, 12);
-        volume.setAccent(0xFFFFFFFF);
-        volume.setTrackColor(TRACK);
-        volume.setValueColor(SUB);
+        volume.setAccent(theme.night ? theme.icon() : 0xFFFFFFFF);
+        volume.setTrackColor(theme.track());
+        volume.setValueColor(theme.sub());
         AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
         if (am != null) {
             volume.setMax(am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
@@ -359,24 +395,25 @@ public class ControlCenter extends ControlPanel {
         heroLp.bottomMargin = dp(14);
         sheet.addView(hero, heroLp);
 
-        // ── 圆形磁贴：两排共 8 个 ──
+        // ── 圆形磁贴：两排共 9 个 ──
         sheet.addView(tileRow(
-                new String[]{"夜间音量", "自动续歌", "待机变暗", "小布"},
+                new String[]{"夜间轻音", "自动续歌", "待机变暗", "画面唤醒", "小布"},
                 new int[]{R.drawable.ic_moon, R.drawable.ic_loop,
-                        R.drawable.ic_dim, R.drawable.ic_assistant},
+                        R.drawable.ic_dim, R.drawable.ic_camwake, R.drawable.ic_assistant},
                 new boolean[]{
-                        Settings.getBool(c, Settings.KEY_MUSIC_NIGHT_VOL, false),
-                        Settings.getBool(c, Settings.KEY_MUSIC_AUTO_QUEUE, true),
-                        c.getSharedPreferences("margin_home", Context.MODE_PRIVATE)
-                                .getInt("dim_after_sec", 300) > 0,
+                        theme.nightVol,
+                        theme.autoQueue,
+                        theme.dim,
+                        theme.camwake,
                         Bridge.wakeRunning(c)},
-                new int[]{0, 0, 0, 2}, true));
+                new int[]{0, 0, 0, 0, 2}, true));
         sheet.addView(tileRow(
                 new String[]{"音乐", "设置", "应用", "关于"},
                 new int[]{R.drawable.ic_music, R.drawable.ic_settings,
                         R.drawable.ic_apps, R.drawable.ic_about},
                 new boolean[]{false, false, false, false},
                 new int[]{1, 1, 1, 1}, false));
+        applyTheme(theme);
     }
 
     /** 一排 4 个圆角长方形磁贴：图标和文字都写在按钮里面。 */
@@ -399,7 +436,7 @@ public class ControlCenter extends ControlPanel {
 
             final ImageView icon = new ImageView(ctx);
             icon.setImageResource(icons[i]);
-            icon.setColorFilter(INK);
+            icon.setColorFilter(theme.icon());
             icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             icon.setPadding(dp(2), dp(2), dp(2), dp(2));
             btn.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
@@ -407,7 +444,7 @@ public class ControlCenter extends ControlPanel {
             final TextView cap = new TextView(ctx);
             cap.setText(labels[i]);
             cap.setTextSize(13);
-            cap.setTextColor(0xFF4B5563);
+            cap.setTextColor(theme.muted());
             cap.setGravity(Gravity.CENTER);
             cap.setSingleLine(true);
             cap.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -419,9 +456,17 @@ public class ControlCenter extends ControlPanel {
             cell.addView(btn, new LinearLayout.LayoutParams(
                     LayoutParams.MATCH_PARENT, dp(64)));
 
+            TileRef ref = new TileRef();
+            ref.btn = btn;
+            ref.icon = icon;
+            ref.cap = cap;
+            ref.on = on[i];
+            ref.idx = modes[i] == 0 ? i : -1;
+            tiles.add(ref);
+
             if (modes[i] == 2) bindAssistant(btn, icon, cap);
             else if (modes[i] == 1) bindAction(btn, labels[i]);
-            else bindToggle(btn, icon, cap, i, on[i]);
+            else bindToggle(ref);
 
             row.addView(cell, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
         }
@@ -432,32 +477,36 @@ public class ControlCenter extends ControlPanel {
         return row;
     }
 
-    private void bindToggle(final LinearLayout btn, final ImageView icon, final TextView cap,
-                            final int idx, boolean initialOn) {
-        btn.setTag(Boolean.valueOf(initialOn));
-        btn.setOnClickListener(new OnClickListener() {
+    private void bindToggle(final TileRef ref) {
+        ref.btn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
-                boolean now = !(Boolean) btn.getTag();
-                btn.setTag(Boolean.valueOf(now));
-                btn.setBackground(circleBg(now));
-                cap.setTextColor(0xFF4B5563);
-                bounce(btn);
-                if (idx == 0) {
-                    Settings.setBool(ctx, Settings.KEY_MUSIC_NIGHT_VOL, now);
+                boolean now = !ref.on;
+                ref.on = now;
+                applyTile(ref);
+                bounce(ref.btn);
+                if (ref.idx == 0) {
                     Bridge.setNightVolume(ctx, now);
-                } else if (idx == 1) {
-                    Settings.setBool(ctx, Settings.KEY_MUSIC_AUTO_QUEUE, now);
+                } else if (ref.idx == 1) {
                     Bridge.setAutoQueue(ctx, now);
-                } else if (idx == 2) {
-                    ctx.getSharedPreferences("margin_home", Context.MODE_PRIVATE)
-                            .edit().putInt("dim_after_sec", now ? 300 : 0).apply();
+                } else if (ref.idx == 2) {
                     Bridge.setDim(ctx, now);
                     android.widget.Toast.makeText(ctx,
                             now ? "待机 5 分钟后自动变暗" : "已关闭待机变暗",
                             android.widget.Toast.LENGTH_SHORT).show();
+                } else if (ref.idx == 3) {
+                    Bridge.setMotionWake(ctx, now);
+                    android.widget.Toast.makeText(ctx,
+                            now ? "画面唤醒已开启" : "画面唤醒已关闭",
+                            android.widget.Toast.LENGTH_SHORT).show();
                 }
             }
         });
+    }
+
+    private void applyTile(TileRef ref) {
+        ref.btn.setBackground(circleBg(ref.on));
+        ref.icon.setColorFilter(theme.icon());
+        ref.cap.setTextColor(theme.muted());
     }
 
     private void bindAssistant(final LinearLayout btn, final ImageView icon, final TextView cap) {
@@ -525,23 +574,20 @@ public class ControlCenter extends ControlPanel {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
         d.setCornerRadius(dp(20));
-        d.setColor(on ? 0xFFFFFFFF : 0x12000000);
-        if (on) d.setStroke(dp(1), 0x14000000);
+        d.setColor(on ? theme.chipOn() : theme.chipOff());
+        d.setStroke(dp(1), theme.chipStroke());
         return d;
     }
 
     private ImageView circleIcon(int res, OnClickListener l) {
         ImageView t = new ImageView(ctx);
         t.setImageResource(res);
-        t.setColorFilter(INK);
+        t.setColorFilter(theme.icon());
         t.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         t.setPadding(dp(13), dp(9), dp(13), dp(9));
-        GradientDrawable d = new GradientDrawable();
-        d.setShape(GradientDrawable.RECTANGLE);
-        d.setCornerRadius(dp(12));
-        d.setColor(0x12000000);
-        t.setBackground(d);
+        t.setBackground(roundBg(theme.chipOff(), 12));
         t.setOnClickListener(l);
+        t.setTag("chip:icon");
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(48), dp(40));
         lp.leftMargin = dp(10);
         t.setLayoutParams(lp);
@@ -552,20 +598,19 @@ public class ControlCenter extends ControlPanel {
                                     OnClickListener l) {
         ImageView t = new ImageView(ctx);
         t.setImageResource(res);
-        t.setColorFilter(primary ? ACCENT : INK);
+        t.setColorFilter(primary ? theme.accent() : theme.icon());
         t.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         t.setPadding(dp(primary ? 17 : 12), dp(primary ? 13 : 10),
                 dp(primary ? 17 : 12), dp(primary ? 13 : 10));
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
         d.setCornerRadius(dp(primary ? 16 : 13));
-        d.setColor(primary ? 0xFFFFFFFF : 0x12000000);
-        if (primary) {
-            d.setStroke(dp(1), 0x14000000);
-            t.setElevation(dp(3));
-        }
+        d.setColor(primary ? theme.chipOn() : theme.chipOff());
+        d.setStroke(dp(1), theme.chipStroke());
+        if (primary) t.setElevation(dp(3));
         t.setBackground(d);
         t.setOnClickListener(l);
+        t.setTag(primary ? "btn:primary" : "btn:icon");
         t.setLayoutParams(new LinearLayout.LayoutParams(dp(wDp), dp(hDp)));
         return t;
     }
@@ -579,6 +624,91 @@ public class ControlCenter extends ControlPanel {
 
     private int dp(float v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    /** 桌面状态变化时重绘整张面板；不重建 View，避免闪烁。 */
+    public void applyTheme(ShellState next) {
+        theme = next == null ? ShellState.defaults() : next;
+        if (sheet.getBackground() instanceof GradientDrawable) {
+            ((GradientDrawable) sheet.getBackground()).setColor(theme.surface());
+        }
+        backdrop.setBackgroundColor(theme.scrim());
+        if (backdrop.getDrawable() != null) backdrop.setColorFilter(theme.backdropTint());
+        else backdrop.clearColorFilter();
+
+        modeBtn.setText("夜航 · " + ShellState.modeLabel(theme.mode));
+        modeBtn.setTextColor(theme.night && ShellState.MODE_NIGHT.equals(theme.mode)
+                ? theme.accent() : theme.muted());
+        GradientDrawable modeBg = new GradientDrawable();
+        modeBg.setCornerRadius(dp(12));
+        modeBg.setColor(theme.chipOff());
+        modeBg.setStroke(dp(1), theme.chipStroke());
+        modeBtn.setBackground(modeBg);
+
+        brightness.setAccent(theme.night ? theme.icon() : 0xFFFFFFFF);
+        brightness.setTrackColor(theme.track());
+        brightness.setValueColor(theme.sub());
+        volume.setAccent(theme.night ? theme.icon() : 0xFFFFFFFF);
+        volume.setTrackColor(theme.track());
+        volume.setValueColor(theme.sub());
+        try {
+            progress.setProgressTintList(ColorStateList.valueOf(theme.accent()));
+            progress.setProgressBackgroundTintList(ColorStateList.valueOf(theme.track()));
+        } catch (Throwable ignored) { }
+
+        for (TileRef r : tiles) {
+            if (r.idx == 0) r.on = theme.nightVol;
+            else if (r.idx == 1) r.on = theme.autoQueue;
+            else if (r.idx == 2) r.on = theme.dim;
+            applyTile(r);
+        }
+        paintTags(this);
+    }
+
+    private void paintTags(View v) {
+        if (v instanceof TextView) {
+            TextView t = (TextView) v;
+            Object tag = t.getTag();
+            if ("text:ink".equals(tag)) t.setTextColor(theme.ink());
+            else if ("text:sub".equals(tag)) t.setTextColor(theme.sub());
+            else if ("text:muted".equals(tag)) t.setTextColor(theme.muted());
+            else if ("text:eyebrow".equals(tag)) {
+                t.setTextColor(playing ? theme.accent() : theme.sub());
+            }
+        } else if (v instanceof ImageView) {
+            ImageView im = (ImageView) v;
+            Object tag = im.getTag();
+            if ("icon:coverEmpty".equals(tag)) {
+                im.setColorFilter(theme.coverEmptyIcon());
+            } else if ("btn:primary".equals(tag)) {
+                im.setColorFilter(theme.accent());
+                setIconBg(im, theme.chipOn(), 16);
+            } else if ("btn:icon".equals(tag)) {
+                im.setColorFilter(theme.icon());
+                setIconBg(im, theme.chipOff(), 13);
+            } else if ("chip:icon".equals(tag)) {
+                im.setColorFilter(theme.icon());
+                setIconBg(im, theme.chipOff(), 12);
+            }
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) paintTags(g.getChildAt(i));
+        }
+        if ("bg:card".equals(v.getTag()) && v.getBackground() instanceof GradientDrawable) {
+            ((GradientDrawable) v.getBackground()).setColor(theme.card());
+        } else if ("bg:cover".equals(v.getTag()) && v.getBackground() instanceof GradientDrawable) {
+            ((GradientDrawable) v.getBackground()).setColor(theme.coverPlaceholder());
+        }
+    }
+
+    private void setIconBg(ImageView v, int color, int radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.RECTANGLE);
+        d.setCornerRadius(dp(radiusDp));
+        d.setColor(color);
+        d.setStroke(dp(1), theme.chipStroke());
+        v.setBackground(d);
     }
 
     // ── 媒体控制 ────────────────────────────────────────────────
@@ -705,19 +835,19 @@ public class ControlCenter extends ControlPanel {
         if (playing) {
             if (!"Now playing".contentEquals(eyebrow.getText())) {
                 eyebrow.setText("Now playing");
-                eyebrow.setTextColor(ACCENT);
+                eyebrow.setTextColor(theme.accent());
                 eyebrow.setTypeface(Typeface.create(Typeface.SERIF, Typeface.ITALIC));
             }
         } else if (hasTrack) {
             if (!"已暂停".contentEquals(eyebrow.getText())) {
                 eyebrow.setText("已暂停");
-                eyebrow.setTextColor(SUB);
+                eyebrow.setTextColor(theme.sub());
                 eyebrow.setTypeface(Fonts.sans(ctx));
             }
         } else {
             if (!"MD3Music".contentEquals(eyebrow.getText())) {
                 eyebrow.setText("MD3Music");
-                eyebrow.setTextColor(SUB);
+                eyebrow.setTextColor(theme.sub());
                 eyebrow.setTypeface(Fonts.sans(ctx));
             }
         }
@@ -777,7 +907,7 @@ public class ControlCenter extends ControlPanel {
         post(new Runnable() {
             @Override public void run() {
                 backdrop.setImageBitmap(bm);
-                backdrop.setColorFilter(0x26000000);
+                backdrop.setColorFilter(theme.backdropTint());
             }
         });
     }

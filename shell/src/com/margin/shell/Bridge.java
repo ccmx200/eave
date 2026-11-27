@@ -43,6 +43,31 @@ public final class Bridge {
         } catch (Throwable ignored) { }
     }
 
+    /** 画面唤醒总开关：由桌面落意图状态并转发给 com.local.camwake。 */
+    public static void setMotionWake(Context c, boolean on) {
+        try {
+            Intent i = new Intent("com.margin.shell.SET_CAMWAKE");
+            i.setPackage("com.margin.home");
+            i.putExtra("value", on);
+            c.sendBroadcast(i);
+        } catch (Throwable ignored) { }
+    }
+
+    /** 夜航三态：auto → day → night，由桌面决定最终生效状态并回传。 */
+    public static void setNightMode(Context c, String mode) {
+        try {
+            Intent i = new Intent("com.margin.shell.SET_NIGHT_MODE");
+            i.setPackage("com.margin.home");
+            i.putExtra("mode", ShellState.normalizeMode(mode));
+            c.sendBroadcast(i);
+        } catch (Throwable ignored) { }
+    }
+
+    /** Shell 启动时拉取一次桌面快照，避免错过广播。 */
+    public static void queryState(Context c) {
+        send(c, "com.margin.shell.QUERY_STATE");
+    }
+
     public static void startAssistant(Context c) {
         send(c, "com.margin.shell.START_ASSISTANT");
     }

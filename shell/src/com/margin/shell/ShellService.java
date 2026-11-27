@@ -4,8 +4,10 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
@@ -39,6 +41,16 @@ public class ShellService extends Service {
     private static volatile boolean running;
     private static volatile boolean hasProjection;
     private static volatile ShellService instance;
+    private static volatile ShellState state = ShellState.defaults();
+    private boolean stateReceiverRegistered;
+    private final BroadcastReceiver stateReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent intent) {
+            ShellState next = ShellState.fromIntent(intent);
+            state = next;
+            ControlCenter p = panel;
+            if (p != null) p.applyTheme(next);
+        }
+    };
     private static int pendingCode;
     private static Intent pendingData;
 
@@ -59,6 +71,7 @@ public class ShellService extends Service {
 
     public static boolean isRunning() { return running; }
     public static boolean hasProjection() { return hasProjection; }
+    public static ShellState currentState() { return state; }
 
     public static void attachProjection(int resultCode, Intent data) {
         ShellService s = instance;
@@ -76,6 +89,12 @@ public class ShellService extends Service {
         instance = this;
         startForeground(1001, notification());
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+        try {
+            registerReceiver(stateReceiver,
+                    new IntentFilter("com.margin.home.NIGHT_STATE_CHANGED"));
+            stateReceiverRegistered = true;
+        } catch (Throwable ignored) { }
+        Bridge.queryState(getApplicationContext());
         ensureOverlays();
     }
 
@@ -130,6 +149,10 @@ public class ShellService extends Service {
     @Override public void onDestroy() {
         running = false;
         instance = null;
+        if (stateReceiverRegistered) {
+            try { unregisterReceiver(stateReceiver); } catch (Throwable ignored) { }
+            stateReceiverRegistered = false;
+        }
         main.removeCallbacks(ensureRunnable);
         stopProjection();
         try { if (panel != null) wm.removeView(panel); } catch (Throwable ignored) { }
@@ -367,7 +390,7 @@ public class ShellService extends Service {
 
     private void openPanel() {
         if (panel != null) return;
-        panel = new ControlCenter(this);
+        panel = new ControlCenter(this, state);
         panel.setOnHide(new ControlPanel.OnHide() {
             @Override public void onHide() {
                 try { if (panel != null) wm.removeView(panel); } catch (Throwable ignored) { }
