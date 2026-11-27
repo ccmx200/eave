@@ -17,6 +17,12 @@ frames_src/
 devdiag/
 md3Music/
 
+# Local screenshots and UI dumps
+/*_check.png
+/qr_check.png
+/scan_now.png
+/ui_raw.xml
+
 # Android / Flutter caches
 .gradle/
 .dart_tool/

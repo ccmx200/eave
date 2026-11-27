@@ -14,7 +14,9 @@ rm -rf "$OUT"; mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/stubclasses"
 cd "$ROOT"
 
 echo "== aapt package (resources + R.java) =="
-aapt package -f -m -J "$OUT/gen" -M AndroidManifest.xml -S res -A assets -I "$JAR" -F "$OUT/base.apk"
+# sherpa-onnx 从 assets 直接读模型/词表，必须 STORED（否则某些版本 AAsset_getBuffer 失败）
+aapt package -f -m -J "$OUT/gen" -M AndroidManifest.xml -S res -A assets \
+  -0 onnx -0 txt -I "$JAR" -F "$OUT/base.apk"
 
 echo "== javac stubs (sherpa-onnx API, runtime 由 classes2.dex 提供) =="
 find stubs -name '*.java' > "$OUT/stub_sources.txt"
@@ -33,6 +35,19 @@ echo "== package dex + jni libs into apk =="
 cd "$OUT"
 python3 - <<'EOF'
 import zipfile, shutil, os
+with zipfile.ZipFile("base.apk") as z:
+    need = ["assets/kws/encoder.onnx", "assets/kws/decoder.onnx",
+            "assets/kws/joiner.onnx", "assets/kws/tokens.txt",
+            "assets/asr/encoder.int8.onnx", "assets/asr/decoder.int8.onnx",
+            "assets/asr/joiner.int8.onnx", "assets/asr/tokens.txt"]
+    for name in need:
+        try:
+            info = z.getinfo(name)
+        except KeyError:
+            raise SystemExit("ERROR: missing asset %s (see docs/voice.md)" % name)
+        if info.compress_type != zipfile.ZIP_STORED:
+            raise SystemExit("ERROR: %s must be STORED, got %d" % (name, info.compress_type))
+print("kws + asr assets STORED ok")
 shutil.copyfile("base.apk", "unsigned.apk")
 ROOT = os.environ["ROOT_DIR"] + "/marginhome"
 with zipfile.ZipFile("unsigned.apk", "a", zipfile.ZIP_DEFLATED) as z:
