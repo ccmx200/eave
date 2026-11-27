@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_deep">#F5F4F1</color>
+    <color name="text_primary">#17181A</color>
+    <color name="text_secondary">#5F6167</color>
+    <color name="text_muted">#767880</color>
+    <color name="text_faint">#8E9096</color>
+    <color name="accent">#00AEEC</color>
+    <color name="glass_stroke">#14000000</color>
+    <color name="glass_fill">#FFFFFF</color>
+</resources>

@@ -1,0 +1,978 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipChildren="false"
+    android:clipToPadding="false">
+
+    <com.margin.home.AuroraView
+        android:id="@+id/aurora"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:paddingLeft="40dp"
+        android:paddingRight="40dp"
+        android:paddingTop="30dp"
+        android:paddingBottom="20dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.22"
+                android:text="桌面软件 · EAVE"
+                android:textColor="@color/text_faint"
+                android:textSize="10sp" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <TextView
+                android:id="@+id/topdate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginRight="175dp"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.12"
+                android:text="--"
+                android:textColor="@color/text_faint"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:baselineAligned="false"
+            android:gravity="bottom"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/clock"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="serif"
+                    android:includeFontPadding="false"
+                    android:letterSpacing="-0.015"
+                    android:text="00:00"
+                    android:textColor="@color/text_primary"
+                    android:textSize="88sp" />
+
+                <TextView
+                    android:id="@+id/date"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:fontFamily="sans-serif"
+                    android:letterSpacing="0.08"
+                    android:text="--"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="17sp" />
+
+                <View
+                    android:id="@+id/minute_line"
+                    android:layout_width="220dp"
+                    android:layout_height="2dp"
+                    android:layout_marginTop="12dp"
+                    android:background="#3300AEEC" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <!-- 问候 + 户外温度 + 语音状态：右侧留白填满，也让首页有「人味」 -->
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/greeting"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="serif"
+                    android:includeFontPadding="false"
+                    android:paddingRight="12dp"
+                    android:text="晚上好"
+                    android:textColor="@color/text_primary"
+                    android:textSize="27sp"
+                    android:textStyle="italic" />
+
+                <TextView
+                    android:id="@+id/greeting_sub"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:fontFamily="sans-serif"
+                    android:text="今天也辛苦了"
+                    android:textColor="@color/text_muted"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <View
+                        android:id="@+id/voice_dot"
+                        android:layout_width="7dp"
+                        android:layout_height="7dp"
+                        android:layout_marginRight="8dp"
+                        android:background="@drawable/dot_accent" />
+
+                    <TextView
+                        android:id="@+id/voice_title"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:letterSpacing="0.18"
+                        android:text="语音待命"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/suggest_chip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/suggest_chip"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingLeft="14dp"
+                    android:paddingTop="8dp"
+                    android:paddingRight="14dp"
+                    android:paddingBottom="8dp"
+                    android:text="今天 · 天气不错"
+                    android:textColor="#3A3C42"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/voice_sub"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:fontFamily="sans-serif"
+                    android:text="说「小布小布」唤醒"
+                    android:textColor="@color/text_faint"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/bottom_row"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="10dp"
+            android:layout_weight="1"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:orientation="horizontal">
+
+                        <LinearLayout
+                android:id="@+id/card_footprint"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@drawable/card_light"
+                android:elevation="8dp"
+                android:orientation="vertical"
+                android:paddingLeft="22dp"
+                android:paddingTop="16dp"
+                android:paddingRight="22dp"
+                android:paddingBottom="12dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="serif"
+                        android:text="Footprint"
+                        android:textColor="@color/accent"
+                        android:textSize="19sp"
+                        android:textStyle="italic"
+                        android:letterSpacing="0.01"
+                        />
+
+                    <TextView
+                        android:id="@+id/fp_range"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginLeft="10dp"
+                        android:fontFamily="sans-serif"
+                        android:letterSpacing="0.04"
+                        android:text="近半年"
+                        android:textColor="@color/text_muted"
+                        android:textSize="11sp" />
+
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1" />
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:background="@drawable/seg_track"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:padding="3dp">
+
+                        <TextView
+                            android:id="@+id/seg_year"
+                            android:layout_width="46dp"
+                            android:layout_height="24dp"
+                            android:background="@drawable/seg_on"
+                            android:fontFamily="sans-serif-medium"
+                            android:gravity="center"
+                            android:text="年"
+                            android:textColor="#17181A"
+                            android:textSize="12sp" />
+
+                        <TextView
+                            android:id="@+id/seg_month"
+                            android:layout_width="46dp"
+                            android:layout_height="24dp"
+                            android:background="@drawable/seg_off"
+                            android:fontFamily="sans-serif-medium"
+                            android:gravity="center"
+                            android:text="月"
+                            android:textColor="@color/text_muted"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- 三个数字：今天 / 本周 / 连续 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/fp_today"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-medium"
+                            android:includeFontPadding="false"
+                            android:text="--"
+                            android:textColor="@color/text_primary"
+                            android:textSize="19sp" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:fontFamily="sans-serif"
+                            android:text="今天"
+                            android:textColor="@color/text_faint"
+                            android:textSize="10sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/fp_week"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-medium"
+                            android:includeFontPadding="false"
+                            android:text="--"
+                            android:textColor="@color/text_primary"
+                            android:textSize="19sp" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:fontFamily="sans-serif"
+                            android:text="近 7 天"
+                            android:textColor="@color/text_faint"
+                            android:textSize="10sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/fp_streak"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-medium"
+                            android:includeFontPadding="false"
+                            android:text="--"
+                            android:textColor="@color/text_primary"
+                            android:textSize="19sp" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:fontFamily="sans-serif"
+                            android:text="连续使用"
+                            android:textColor="@color/text_faint"
+                            android:textSize="10sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <com.margin.home.FootprintView
+                    android:id="@+id/footprint"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_marginTop="8dp"
+                    android:layout_weight="1" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/fp_hint"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:fontFamily="sans-serif"
+                        android:text="每天一格 · 亮屏时长"
+                        android:textColor="@color/text_faint"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/fp_scale"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:text="30m · 1h · 3h+"
+                        android:textColor="@color/text_faint"
+                        android:textSize="9sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <View android:layout_width="14dp" android:layout_height="1dp" />
+
+                        <LinearLayout
+                android:id="@+id/card_weather"
+                android:layout_width="318dp"
+                android:layout_height="match_parent"
+                android:background="@drawable/card_light"
+                android:elevation="8dp"
+                android:orientation="vertical"
+                android:paddingLeft="22dp"
+                android:paddingTop="16dp"
+                android:paddingRight="22dp"
+                android:paddingBottom="14dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="serif"
+                        android:text="Weather"
+                        android:textColor="@color/accent"
+                        android:textSize="19sp"
+                        android:textStyle="italic"
+                        android:letterSpacing="0.01"
+                        />
+
+                    <TextView
+                        android:id="@+id/weather_city"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginLeft="10dp"
+                        android:background="@drawable/city_chip"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:fontFamily="sans-serif"
+                        android:paddingLeft="8dp"
+                        android:paddingTop="3dp"
+                        android:paddingRight="6dp"
+                        android:paddingBottom="3dp"
+                        android:text="本溪 ▾"
+                        android:textColor="@color/text_muted"
+                        android:textSize="11sp" />
+
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1" />
+
+                    <com.margin.home.WeatherIconView
+                        android:id="@+id/weather_icon"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp" />
+                </LinearLayout>
+
+                <!-- 大温度 + 天气 + 高低温 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:baselineAligned="false"
+                    android:gravity="bottom"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/weather_temp"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:includeFontPadding="false"
+                        android:letterSpacing="-0.02"
+                        android:text="--°"
+                        android:textColor="@color/text_primary"
+                        android:textSize="36sp" />
+
+                    <TextView
+                        android:id="@+id/weather_desc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginLeft="10dp"
+                        android:layout_marginBottom="4dp"
+                        android:fontFamily="sans-serif"
+                        android:text="--"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="14sp" />
+
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1" />
+
+                    <TextView
+                        android:id="@+id/weather_hi_lo"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="5dp"
+                        android:fontFamily="monospace"
+                        android:text="--"
+                        android:textColor="@color/text_muted"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/weather_meta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:fontFamily="sans-serif"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="湿度 -- · 风力 --"
+                    android:textColor="@color/text_faint"
+                    android:textSize="11sp" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="8dp"
+                    android:background="#0F000000" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/day_name_0"
+                            android:layout_width="42dp"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:text="今天"
+                            android:textColor="@color/text_muted"
+                            android:textSize="10sp" />
+
+                        <com.margin.home.WeatherIconView
+                            android:id="@+id/day_icon_0"
+                            android:layout_width="30dp"
+                            android:layout_height="30dp" />
+
+                        <com.margin.home.TempBarView
+                            android:id="@+id/day_bar_0"
+                            android:layout_width="0dp"
+                            android:layout_height="6dp"
+                            android:layout_marginLeft="12dp"
+                            android:layout_marginRight="12dp"
+                            android:layout_weight="1" />
+
+                        <TextView
+                            android:id="@+id/day_temp_0"
+                            android:layout_width="34dp"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:gravity="right"
+                            android:text="--°"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:background="#0D000000" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/day_name_1"
+                            android:layout_width="42dp"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:text="明天"
+                            android:textColor="@color/text_muted"
+                            android:textSize="10sp" />
+
+                        <com.margin.home.WeatherIconView
+                            android:id="@+id/day_icon_1"
+                            android:layout_width="30dp"
+                            android:layout_height="30dp" />
+
+                        <com.margin.home.TempBarView
+                            android:id="@+id/day_bar_1"
+                            android:layout_width="0dp"
+                            android:layout_height="6dp"
+                            android:layout_marginLeft="12dp"
+                            android:layout_marginRight="12dp"
+                            android:layout_weight="1" />
+
+                        <TextView
+                            android:id="@+id/day_temp_1"
+                            android:layout_width="34dp"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:gravity="right"
+                            android:text="--°"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:background="#0D000000" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/day_name_2"
+                            android:layout_width="42dp"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:text="--"
+                            android:textColor="@color/text_muted"
+                            android:textSize="10sp" />
+
+                        <com.margin.home.WeatherIconView
+                            android:id="@+id/day_icon_2"
+                            android:layout_width="30dp"
+                            android:layout_height="30dp" />
+
+                        <com.margin.home.TempBarView
+                            android:id="@+id/day_bar_2"
+                            android:layout_width="0dp"
+                            android:layout_height="6dp"
+                            android:layout_marginLeft="12dp"
+                            android:layout_marginRight="12dp"
+                            android:layout_weight="1" />
+
+                        <TextView
+                            android:id="@+id/day_temp_2"
+                            android:layout_width="34dp"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:gravity="right"
+                            android:text="--°"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+
+            <View android:layout_width="14dp" android:layout_height="1dp" />
+
+            <LinearLayout
+                android:id="@+id/card_quick"
+                android:layout_width="208dp"
+                android:layout_height="match_parent"
+                android:background="@drawable/card_light"
+                android:elevation="8dp"
+                android:orientation="vertical"
+                android:paddingLeft="16dp"
+                android:paddingTop="16dp"
+                android:paddingRight="16dp"
+                android:paddingBottom="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="serif"
+                    android:text="Quick"
+                    android:textColor="@color/accent"
+                    android:textSize="19sp"
+                    android:textStyle="italic"
+                        android:letterSpacing="0.01"
+                    />
+
+                <TextView
+                    android:id="@+id/btn_music"
+                    style="@style/QuickRow"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/nav_music" android:drawableStart="@drawable/ic_music_note"
+                    android:drawablePadding="10dp"
+                    />
+
+                <TextView
+                    android:id="@+id/btn_apps"
+                    style="@style/QuickRow"
+                    android:text="@string/nav_apps" android:drawableStart="@drawable/ic_apps"
+                    android:drawablePadding="10dp"
+                    />
+
+                <TextView
+                    android:id="@+id/btn_settings"
+                    style="@style/QuickRow"
+                    android:text="@string/nav_settings" android:drawableStart="@drawable/ic_settings"
+                    android:drawablePadding="10dp"
+                    />
+
+                <TextView
+                    android:id="@+id/btn_about"
+                    style="@style/QuickRow"
+                    android:text="@string/nav_about" android:drawableStart="@drawable/ic_about"
+                    android:drawablePadding="10dp"
+                    />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/media_card"
+            android:layout_width="match_parent"
+            android:layout_height="58dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/card_light"
+            android:clickable="true"
+            android:elevation="8dp"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="20dp"
+            android:paddingRight="180dp">
+
+            <ImageView
+                android:id="@+id/media_cover"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:layout_marginRight="14dp"
+                android:background="@drawable/cover_round"
+                android:contentDescription="@null"
+                android:scaleType="centerCrop"
+                android:visibility="gone" />
+
+            <com.margin.home.EqualizerView
+                android:id="@+id/media_eq"
+                android:layout_width="20dp"
+                android:layout_height="18dp"
+                android:layout_marginRight="10dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="serif"
+                android:text="Now"
+                android:textColor="@color/accent"
+                android:textSize="15sp"
+                android:textStyle="italic" />
+
+            <TextView
+                android:id="@+id/media_state"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="10dp"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.1"
+                android:text="未在播放"
+                android:textColor="@color/text_faint"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/media_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="16dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:text="--"
+                android:textColor="@color/text_primary"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/media_artist"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="12dp"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif"
+                android:maxLines="1"
+                android:text="@string/media_hint"
+                android:textColor="@color/text_muted"
+                android:textSize="12sp" />
+
+            <ProgressBar
+                android:id="@+id/media_progress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="120dp"
+                android:layout_height="2dp"
+                android:layout_marginLeft="16dp"
+                android:max="100"
+                android:progress="0"
+                android:progressBackgroundTint="#22000000"
+                android:progressTint="@color/accent" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/footer"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.14"
+            android:text="桌面软件 · EAVE 3.2 — NO. 300"
+            android:textColor="@color/text_faint"
+            android:textSize="10sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="42dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="18dp"
+        android:layout_marginRight="40dp"
+        android:background="@drawable/pill_light"
+        android:elevation="4dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="5dp"
+        android:paddingRight="5dp">
+
+        <!-- 系统导航：返回 / 主页（走 NavService 无障碍全局操作，和语音助手同一套） -->
+        <ImageButton
+            android:id="@+id/nav_back"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:background="@drawable/nav_icon_bg"
+            android:contentDescription="@string/nav_back"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_back" />
+
+        <ImageButton
+            android:id="@+id/nav_home"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginLeft="2dp"
+            android:background="@drawable/nav_icon_bg"
+            android:contentDescription="@string/nav_home"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_home" />
+
+        <View
+            android:layout_width="1dp"
+            android:layout_height="18dp"
+            android:layout_marginLeft="5dp"
+            android:layout_marginRight="5dp"
+            android:background="#22000000" />
+
+        <ImageButton
+            android:id="@+id/nav_space"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:background="@drawable/nav_icon_bg"
+            android:contentDescription="小布空间"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_space" />
+
+        <ImageButton
+            android:id="@+id/nav_apps"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:background="@drawable/nav_icon_bg"
+            android:contentDescription="@string/nav_apps"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_apps" />
+    </LinearLayout>
+
+    <!-- 悬浮「问小布」：底部右侧，点一下直接说话 -->
+    <LinearLayout
+        android:id="@+id/ask_bubble"
+        android:layout_width="wrap_content"
+        android:layout_height="58dp"
+        android:layout_gravity="bottom|end"
+        android:layout_marginRight="26dp"
+        android:layout_marginBottom="12dp"
+        android:background="@drawable/ask_bubble"
+        android:clickable="true"
+        android:elevation="10dp"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="8dp"
+        android:paddingRight="18dp">
+
+        <ImageView
+            android:id="@+id/ask_orb"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="8dp"
+            android:fontFamily="sans-serif-medium"
+            android:text="问小布"
+            android:textColor="#17181A"
+            android:textSize="14sp" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F2F5F4F1"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:paddingLeft="40dp"
+            android:paddingRight="40dp"
+            android:paddingTop="28dp"
+            android:paddingBottom="22dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="serif"
+                    android:text="Applications"
+                    android:textColor="@color/accent"
+                    android:textSize="24sp"
+                    android:textStyle="italic" />
+
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
+
+                <TextView
+                    android:id="@+id/overlay_close"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/pill_light"
+                    android:fontFamily="sans-serif-medium"
+                    android:paddingLeft="22dp"
+                    android:paddingTop="10dp"
+                    android:paddingRight="22dp"
+                    android:paddingBottom="10dp"
+                    android:text="返回"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <GridView
+                android:id="@+id/appgrid"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="18dp"
+                android:layout_weight="1"
+                android:columnWidth="132dp"
+                android:horizontalSpacing="14dp"
+                android:numColumns="7"
+                android:scrollbars="none"
+                android:stretchMode="columnWidth"
+                android:verticalSpacing="14dp" />
+        </LinearLayout>
+    </FrameLayout>
+</FrameLayout>

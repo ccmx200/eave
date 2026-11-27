@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="color-scheme" content="light">
+<link rel="stylesheet" href="cc.css">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-moon" viewBox="0 0 24 24">
+      <path d="M20.7 14.6A8.9 8.9 0 0 1 9.4 3.3 8.9 8.9 0 1 0 20.7 14.6z" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-infinity" viewBox="0 0 24 24">
+      <path d="M18.4 8.6c-2.1 0-3.4 1.6-4.6 3.4-1.2 1.8-2.3 3.4-4.2 3.4a3.4 3.4 0 0 1 0-6.8c1.9 0 3 1.6 4.2 3.4 1.2 1.8 2.5 3.4 4.6 3.4a3.4 3.4 0 0 0 0-6.8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-contrast" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M12 3.4a8.6 8.6 0 0 1 0 17.2z" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-assistant" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <circle cx="12" cy="12" r="3.2" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-music" viewBox="0 0 24 24">
+      <path d="M9.2 17.8V6.4l9.6-2v11.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="6.7" cy="18" r="2.5" fill="currentColor"/>
+      <circle cx="16.3" cy="15.6" r="2.5" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M19.2 13.4a7.4 7.4 0 0 0 0-2.8l1.6-1.2-1.8-3.1-1.9.8a7.4 7.4 0 0 0-2.4-1.4L14.4 3.8h-3.6l-.3 1.9a7.4 7.4 0 0 0-2.4 1.4l-1.9-.8-1.8 3.1 1.6 1.2a7.4 7.4 0 0 0 0 2.8l-1.6 1.2 1.8 3.1 1.9-.8a7.4 7.4 0 0 0 2.4 1.4l.3 1.9h3.6l.3-1.9a7.4 7.4 0 0 0 2.4-1.4l1.9.8 1.8-3.1z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24">
+      <rect x="3.6" y="3.6" width="7.4" height="7.4" rx="2.1" fill="currentColor"/>
+      <rect x="13" y="3.6" width="7.4" height="7.4" rx="2.1" fill="currentColor"/>
+      <rect x="3.6" y="13" width="7.4" height="7.4" rx="2.1" fill="currentColor"/>
+      <rect x="13" y="13" width="7.4" height="7.4" rx="2.1" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-info" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M12 10.6v5.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+      <circle cx="12" cy="7.6" r="1.2" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-close" viewBox="0 0 24 24">
+      <path d="M6.6 6.6l10.8 10.8M17.4 6.6L6.6 17.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24">
+      <rect x="5" y="5.2" width="2.4" height="13.6" rx="1.2" fill="currentColor"/>
+      <path d="M19 5.2v13.6L9.2 12z" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-next" viewBox="0 0 24 24">
+      <rect x="16.6" y="5.2" width="2.4" height="13.6" rx="1.2" fill="currentColor"/>
+      <path d="M5 5.2v13.6L14.8 12z" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-play" viewBox="0 0 24 24">
+      <path d="M7.6 5.2v13.6L19 12z" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24">
+      <rect x="6.4" y="5" width="4.1" height="14" rx="1.7" fill="currentColor"/>
+      <rect x="13.5" y="5" width="4.1" height="14" rx="1.7" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M12 2.8v2.1M12 19.1v2.1M2.8 12h2.1M19.1 12h2.1M5.6 5.6l1.5 1.5M16.9 16.9l1.5 1.5M18.4 5.6l-1.5 1.5M7.1 16.9l-1.5 1.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24">
+      <path d="M4 9.4h3.3L12 5.4v13.2l-4.7-4H4z" fill="currentColor"/>
+      <path d="M15.2 9.2a4 4 0 0 1 0 5.6M17.7 6.7a7.4 7.4 0 0 1 0 10.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </symbol>
+  </defs>
+</svg>
+
+<div id="sheet">
+  <header id="head">
+    <div class="clock">
+      <span id="time">--:--</span>
+      <span id="date"></span>
+    </div>
+    <div class="acts">
+      <button class="round" id="btnSettings" aria-label="设置"><svg><use href="#i-gear"/></svg></button>
+      <button class="round" id="btnClose" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="media" id="media">
+      <div class="cover" id="cover">
+        <img id="art" alt="" draggable="false">
+        <div class="coverEmpty"><svg><use href="#i-music"/></svg></div>
+      </div>
+      <div class="meta">
+        <div class="eyebrow paused" id="eyebrow">檐下音乐</div>
+        <div class="title" id="title">未播放</div>
+        <div class="artist" id="artist">点按卡片打开播放器</div>
+      </div>
+      <div class="controls">
+        <button class="ctrl" id="prev" aria-label="上一首"><svg><use href="#i-prev"/></svg></button>
+        <button class="ctrl primary" id="play" aria-label="播放">
+          <svg class="i-play"><use href="#i-play"/></svg>
+          <svg class="i-pause"><use href="#i-pause"/></svg>
+        </button>
+        <button class="ctrl" id="next" aria-label="下一首"><svg><use href="#i-next"/></svg></button>
+      </div>
+      <div class="progress">
+        <span id="elapsed">0:00</span>
+        <div class="ptrack"><div id="pfill"></div></div>
+        <span id="total">0:00</span>
+      </div>
+    </div>
+
+    <div class="slider" id="slBrightness">
+      <div class="scol">
+        <div class="sval"><span>50%</span></div>
+        <div class="strack" id="stBrightness">
+          <div class="sfill"></div>
+          <div class="sthumb"></div>
+        </div>
+        <div class="sicon"><svg><use href="#i-sun"/></svg></div>
+      </div>
+    </div>
+
+    <div class="slider" id="slVolume">
+      <div class="scol">
+        <div class="sval"><span>0%</span></div>
+        <div class="strack" id="stVolume">
+          <div class="sfill"></div>
+          <div class="sthumb"></div>
+        </div>
+        <div class="sicon"><svg><use href="#i-volume"/></svg></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="tiles">
+    <button class="tile" data-key="nightVol">
+      <span class="tcircle"><svg><use href="#i-moon"/></svg></span>
+      <span class="tlabel">夜间音量</span>
+    </button>
+    <button class="tile on" data-key="autoQueue">
+      <span class="tcircle"><svg><use href="#i-infinity"/></svg></span>
+      <span class="tlabel">自动续歌</span>
+    </button>
+    <button class="tile on" data-key="dim">
+      <span class="tcircle"><svg><use href="#i-contrast"/></svg></span>
+      <span class="tlabel">待机变暗</span>
+    </button>
+    <button class="tile on" data-key="assistant">
+      <span class="tcircle"><svg><use href="#i-assistant"/></svg></span>
+      <span class="tlabel">小布</span>
+    </button>
+    <button class="tile" data-key="music">
+      <span class="tcircle"><svg><use href="#i-music"/></svg></span>
+      <span class="tlabel">音乐</span>
+    </button>
+    <button class="tile" data-key="settings">
+      <span class="tcircle"><svg><use href="#i-gear"/></svg></span>
+      <span class="tlabel">设置</span>
+    </button>
+    <button class="tile" data-key="apps">
+      <span class="tcircle"><svg><use href="#i-grid"/></svg></span>
+      <span class="tlabel">应用</span>
+    </button>
+    <button class="tile" data-key="about">
+      <span class="tcircle"><svg><use href="#i-info"/></svg></span>
+      <span class="tlabel">关于</span>
+    </button>
+  </section>
+</div>
+
+<script src="cc.js"></script>
+</body>
+</html>

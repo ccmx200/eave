@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">桌面软件</string>
+    <string name="nav_music">音乐</string>
+    <string name="nav_apps">应用</string>
+    <string name="nav_frame">相框</string>
+    <string name="nav_settings">设置</string>
+    <string name="nav_about">关于</string>
+    <string name="nav_back">返回</string>
+    <string name="nav_home">主页</string>
+    <string name="media_none">未在播放</string>
+    <string name="media_hint">点按播放 / 暂停</string>
+    <string name="nav_service_desc">桌面软件系统导航：提供返回、主页、最近任务</string>
+</resources>

@@ -1,0 +1,49 @@
+# Build outputs
+out/
+artifacts/
+dist/
+build/
+*.apk
+*.aab
+*.apk.idsig
+
+# Large local artifacts / reverse-engineering dumps
+rom/
+boot/
+libs/
+shots/
+assets_src/
+frames_src/
+devdiag/
+md3Music/
+
+# Android / Flutter caches
+.gradle/
+.dart_tool/
+.flutter-plugins*
+marginhome/out/
+marginhome/bin/
+marginhome/gen/
+shell/out/
+shell/build/
+md3Music/build/
+md3Music/.dart_tool/
+md3Music/android/.gradle/
+md3Music/android/app/build/
+
+# Secrets / machine-local config
+local.properties
+**/local.properties
+.env
+*.env
+*.keystore
+*.jks
+*.pem
+*.p12
+secrets/
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.DS_Store
+*.log
