@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.media.AudioFormat;
@@ -38,6 +39,22 @@ public class WakeService extends Service {
     private static volatile boolean running = false;
     /** 助手录音期间挂起 KWS，避免抢占麦克风。 */
     public static volatile boolean suspended = false;
+    /**
+     * 常驻 KWS 是否已经把麦克风让出来。一次 read 是 200ms，Assistant 固定
+     * sleep 150ms 经常抢不到设备，导致首字被吞或直接“没听清”，所以要等这个信号。
+     */
+    public static volatile boolean micReleased = true;
+
+    /** 播报期间的插话检测：与常驻 KWS 互斥，只在 say() 里短暂开启。 */
+    private static volatile boolean bargeInActive = false;
+    private static Thread bargeInThread;
+    /**
+     * 插话检测专用 KWS。模型有 12MB，每轮 say() 都重新从 assets 加载会让
+     * CPU/IO 出现尖峰、还会拖慢 TTS 起播，所以在服务生命周期内只建一次，
+     * 换唤醒词或服务销毁时再释放。
+     */
+    private static volatile KeywordSpotter bargeInKws;
+    private static final Object bargeInLock = new Object();
 
     private AudioRecord record;
     private Thread thread;
@@ -45,14 +62,21 @@ public class WakeService extends Service {
 
     public static boolean isRunning() { return running; }
 
+    /** TEST_* 入口会模拟唤醒、读取任意 wav、让助手说任意文本，仅限可调试构建开放。 */
+    private boolean debugActionsAllowed() {
+        return (getApplicationInfo().flags
+                & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+    }
+
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private final Runnable sleepRunnable = new Runnable() {
         @Override public void run() {
             try {
+                // 契约和其它地方一致：/control 用 cmd=，不是 action=。
                 getContentResolver().query(android.net.Uri.parse(
-                        "content://com.md3music.md3music.tv.skill/control?action=pause"),
-                        null, null, null, null);
+                        "content://com.md3music.md3music.tv.skill/control?cmd=pause"),
+                        new String[]{"json"}, null, null, null);
             } catch (Throwable ignored) { }
             Log.i(TAG, "sleep timer fired, paused music");
         }
@@ -63,11 +87,13 @@ public class WakeService extends Service {
             if (i == null) return;
             String action = i.getAction();
             if ("com.margin.home.TEST_FLOAT".equals(action)) {
+                if (!debugActionsAllowed()) return;
                 // 模拟唤醒：走悬浮窗路径（用于在其他 App 上验证）
                 if (FloatingAssistant.show(getApplicationContext())) {
                     Assistant.start(getApplicationContext());
                 }
             } else if ("com.margin.home.TEST_WAKE".equals(action)) {
+                if (!debugActionsAllowed()) return;
                 onWake("test");
             } else if ("com.margin.home.SLEEP_TIMER".equals(action)) {
                 final int minutes = Math.max(1, i.getIntExtra("minutes", 30));
@@ -81,11 +107,15 @@ public class WakeService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         startForeground(1001, buildNotification());
+        // 端上识别模型随服务一起预热：唤醒后直接能识别，不在用户说完才加载 22MB
+        LocalAsr.warmup(getApplicationContext());
         try {
             android.content.IntentFilter f = new android.content.IntentFilter();
             f.addAction("com.margin.home.SLEEP_TIMER");
-            f.addAction("com.margin.home.TEST_FLOAT");
-            f.addAction("com.margin.home.TEST_WAKE");
+            if (debugActionsAllowed()) {
+                f.addAction("com.margin.home.TEST_FLOAT");
+                f.addAction("com.margin.home.TEST_WAKE");
+            }
             registerReceiver(testReceiver, f);
         } catch (Throwable ignored) { }
         tone = new ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 60);
@@ -100,7 +130,8 @@ public class WakeService extends Service {
                 try { Thread.sleep(60000); } catch (InterruptedException ignored) { return; }
                 while (true) {
                     try {
-                        boolean ok = Prefs.distillIfDue(getApplicationContext(), Assistant.DEEPSEEK_KEY);
+                        Context ctx = getApplicationContext();
+                        boolean ok = Prefs.distillIfDue(ctx, ApiConfig.dsKey(ctx), ApiConfig.dsBase(ctx));
                         if (ok) Log.i(TAG, "prefs distilled");
                     } catch (Throwable t2) {
                         Log.w(TAG, "prefs maintenance failed", t2);
@@ -113,7 +144,18 @@ public class WakeService extends Service {
         t.start();
     }
 
+    /** 当前唤醒词的中文名，用于通知栏文案。 */
+    private String wakeWordLabel() {
+        String w = Settings.getString(this, Settings.KEY_WAKE_WORD, Settings.DEFAULT_WAKE_WORD);
+        if ("xiaobu".equals(w)) return "小布";
+        if ("nihao".equals(w)) return "你好小布";
+        if ("xiaodu".equals(w)) return "小度小度";
+        if ("hei".equals(w)) return "嘿小布";
+        return "小布小布";
+    }
+
     private Notification buildNotification() {
+        String label = wakeWordLabel();
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             NotificationChannel ch = new NotificationChannel("wake", "语音唤醒",
@@ -121,20 +163,20 @@ public class WakeService extends Service {
             nm.createNotificationChannel(ch);
             return new Notification.Builder(this, "wake")
                     .setContentTitle("桌面软件 · 语音唤醒")
-                    .setContentText("正在监听「小布小布」")
+                    .setContentText("正在监听「" + label + "」")
                     .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                     .build();
         }
         return new Notification.Builder(this)
                 .setContentTitle("桌面软件 · 语音唤醒")
-                .setContentText("正在监听「小布小布」")
+                .setContentText("正在监听「" + label + "」")
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .build();
     }
 
     /** 当前唤醒词预设对应的 asset 文件；只换文件，不改小布调用接口。 */
-    private String keywordAsset() {
-        String w = Settings.getString(this, Settings.KEY_WAKE_WORD, Settings.DEFAULT_WAKE_WORD);
+    private static String keywordAsset(Context ctx) {
+        String w = Settings.getString(ctx, Settings.KEY_WAKE_WORD, Settings.DEFAULT_WAKE_WORD);
         if ("xiaobu".equals(w)) return "kws/keywords_xiaobu.txt";
         if ("nihao".equals(w)) return "kws/keywords_nihao.txt";
         if ("xiaodu".equals(w)) return "kws/keywords_xiaodu.txt";
@@ -143,9 +185,115 @@ public class WakeService extends Service {
         return "kws/keywords_xiaobu2.txt";
     }
 
+    /** 懒加载插话检测用的 KWS；只在第一次播报时付一次模型加载成本。 */
+    private static KeywordSpotter bargeInSpotter(Context ctx) {
+        synchronized (bargeInLock) {
+            if (bargeInKws != null) return bargeInKws;
+            FeatureConfig feat = new FeatureConfig(SAMPLE_RATE, 80, 0.0f);
+            OnlineTransducerModelConfig transducer = new OnlineTransducerModelConfig(
+                    "kws/encoder.onnx", "kws/decoder.onnx", "kws/joiner.onnx");
+            OnlineModelConfig model = new OnlineModelConfig();
+            model.setTransducer(transducer);
+            model.setTokens("kws/tokens.txt");
+            model.setNumThreads(1);
+            KeywordSpotterConfig config = new KeywordSpotterConfig();
+            config.setFeatConfig(feat);
+            config.setModelConfig(model);
+            config.setKeywordsFile(keywordAsset(ctx));
+            config.setKeywordsScore(1.15f);
+            config.setKeywordsThreshold(0.20f);
+            config.setMaxActivePaths(4);
+            config.setNumTrailingBlanks(1);
+            bargeInKws = new KeywordSpotter(ctx.getAssets(), config);
+            Log.i(TAG, "barge-in kws loaded");
+            return bargeInKws;
+        }
+    }
+
+    private static void releaseBargeInSpotter() {
+        synchronized (bargeInLock) {
+            if (bargeInKws == null) return;
+            try { bargeInKws.release(); } catch (Throwable ignored) { }
+            bargeInKws = null;
+            Log.i(TAG, "barge-in kws released");
+        }
+    }
+
+    /**
+     * 播报期间允许用唤醒词打断：TTS 起播 300ms 后开一路独立 KWS，
+     * 命中就停播报并重新开麦。常驻 KWS 在 suspended 期间已释放麦克风，
+     * 这里独占录音，不会和助手抢设备。
+     */
+    public static void startBargeIn(final Context ctx) {
+        if (bargeInActive) return;
+        bargeInActive = true;
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                KeywordSpotter kws = null;
+                AudioRecord rec = null;
+                OnlineStream stream = null;
+                try {
+                    kws = bargeInSpotter(ctx);
+                    stream = kws.createStream("");
+
+                    int minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE,
+                            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                    int bufSize = Math.max(minBuf * 2, SAMPLE_RATE * 2);
+                    rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
+                            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+                    rec.startRecording();
+                    short[] shorts = new short[3200];
+                    float[] samples = new float[3200];
+                    while (bargeInActive) {
+                        int n = rec.read(shorts, 0, shorts.length);
+                        if (n <= 0) { try { Thread.sleep(20); } catch (Exception ignored) { } continue; }
+                        for (int i = 0; i < n; i++) samples[i] = shorts[i] / 32768.0f;
+                        stream.acceptWaveform(java.util.Arrays.copyOf(samples, n), SAMPLE_RATE);
+                        while (kws.isReady(stream)) {
+                            kws.decode(stream);
+                            KeywordSpotterResult r = kws.getResult(stream);
+                            String keyword = r == null ? null : r.getKeyword();
+                            if (keyword != null && !keyword.isEmpty()) {
+                                Log.i(TAG, "BARGE-IN keyword=" + keyword);
+                                bargeInActive = false;
+                                Assistant.onBargeIn(ctx);
+                                return;
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "barge-in kws failed", t);
+                } finally {
+                    bargeInActive = false;
+                    try { if (rec != null) { rec.stop(); rec.release(); } } catch (Exception ignored) { }
+                    // kws 是共享缓存，不能在这里 release，只释放本次的 stream。
+                    try { if (stream != null) stream.release(); } catch (Throwable ignored) { }
+                }
+            }
+        }, "barge-in-kws");
+        t.setDaemon(true);
+        bargeInThread = t;
+        t.start();
+    }
+
+    /** 停掉插话检测并释放麦克风；调用方在下一轮录音前必须等它结束。 */
+    public static void stopBargeIn() {
+        bargeInActive = false;
+        Thread t = bargeInThread;
+        if (t != null && t.isAlive() && t != Thread.currentThread()) {
+            try { t.join(800); } catch (InterruptedException ignored) { }
+        }
+        bargeInThread = null;
+    }
+
+
     /** 设置页改唤醒词后，重启一次 KWS 线程让新关键词立即生效。 */
     private void reloadKws() {
         final Thread old = thread;
+        // 词表变了，缓存的插话检测模型也要重建，通知栏文案也换成新唤醒词
+        stopBargeIn();
+        releaseBargeInSpotter();
+        try { startForeground(1001, buildNotification()); } catch (Throwable ignored) { }
         try {
             running = false;
             if (record != null) {
@@ -153,6 +301,7 @@ public class WakeService extends Service {
                 try { record.release(); } catch (Throwable ignored) { }
             }
             record = null;
+            micReleased = true;
         } catch (Throwable ignored) { }
         new Thread(new Runnable() {
             @Override public void run() {
@@ -213,15 +362,15 @@ public class WakeService extends Service {
             model.setNumThreads(threads);
             model.setModelType("zipformer2");
             model.setDebug(false);
-            Log.i(TAG, "kws threads=" + threads + ", keywords=" + keywordAsset());
+            Log.i(TAG, "kws threads=" + threads + ", keywords=" + keywordAsset(WakeService.this));
 
             KeywordSpotterConfig config = new KeywordSpotterConfig();
             config.setFeatConfig(feat);
             config.setModelConfig(model);
-            config.setKeywordsFile(keywordAsset());
+            config.setKeywordsFile(keywordAsset(WakeService.this));
             config.setKeywordsScore(1.15f);
             config.setKeywordsThreshold(0.20f);
-            config.setMaxActivePaths(6);
+            config.setMaxActivePaths(4);
             config.setNumTrailingBlanks(1);
 
             kws = new KeywordSpotter(getAssets(), config);
@@ -234,6 +383,7 @@ public class WakeService extends Service {
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
             record = rec;
             rec.startRecording();
+            micReleased = false;
             Log.i(TAG, "KWS started, buf=" + bufSize);
 
             int dbgCount = 0;
@@ -249,14 +399,27 @@ public class WakeService extends Service {
                     try {
                         if (rec != null) { rec.stop(); rec.release(); rec = null; }
                     } catch (Exception ignored) { }
+                    record = null;   // 旧实例已释放，别让 onDestroy 再碰它
+                    micReleased = true;   // 真正让出设备，Assistant 可以开录了
                     while (suspended && running) {
                         try { Thread.sleep(60); } catch (InterruptedException ignored) { }
                     }
+                    // 退出等待后可能又被挂起（上一轮收尾和下一轮唤醒挨得很近），
+                    // 这里必须再确认一次，否则会和 Assistant 抢 AudioRecord。
+                    if (suspended || !running) continue;
                     try {
                         rec = new AudioRecord(MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
                                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
                         rec.startRecording();
-                    } catch (Exception ignored) { }
+                        record = rec;
+                        micReleased = false;
+                    } catch (Exception ignored) {
+                        // startRecording 失败时 rec 可能已构造但未启动，必须清掉，
+                        // 否则下面会拿着一个不可读的实例反复 read() 报错。
+                        try { if (rec != null) rec.release(); } catch (Exception ignored2) { }
+                        rec = null;
+                        record = null;
+                    }
                     if (rec == null) {
                         try { Thread.sleep(300); } catch (InterruptedException ignored) { }
                     }
@@ -267,7 +430,10 @@ public class WakeService extends Service {
                     continue;
                 }
                 int n = rec.read(shorts, 0, shorts.length);
-                if (n <= 0) continue;
+                if (n <= 0) {
+                    try { Thread.sleep(10); } catch (InterruptedException ignored) { break; }
+                    continue;
+                }
                 int peak = 0;
                 double energy = 0;
                 for (int i = 0; i < n; i++) {
@@ -328,6 +494,7 @@ public class WakeService extends Service {
             try { if (rec != null) { rec.stop(); rec.release(); } } catch (Exception ignored) { }
             try { if (kws != null) kws.release(); } catch (Exception ignored) { }
             record = null;
+            micReleased = true;
             Log.i(TAG, "KWS stopped");
         }
     }
@@ -360,36 +527,43 @@ public class WakeService extends Service {
 
     @Override public void onDestroy() {
         running = false;
+        // 先等插话检测线程退出，再释放共享模型，否则可能在 decode 中途被释放
+        try { stopBargeIn(); } catch (Throwable ignored) { }
+        releaseBargeInSpotter();
         try { unregisterReceiver(testReceiver); } catch (Throwable ignored) { }
         if (record != null) {
             try { record.stop(); } catch (Exception ignored) { }
+            try { record.release(); } catch (Exception ignored) { }
+            record = null;
         }
         try { if (tone != null) tone.release(); } catch (Exception ignored) { }
         super.onDestroy();
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        final boolean debug = debugActionsAllowed();
         if (intent != null && "com.margin.home.RELOAD_KWS".equals(intent.getAction())) {
             reloadKws();
             return START_STICKY;
         }
-        if (intent != null && "com.margin.home.TEST_WAKE".equals(intent.getAction())) {
+        if (debug && intent != null && "com.margin.home.TEST_WAKE".equals(intent.getAction())) {
             // 调试用：和真实唤醒同一套（前台用面板、后台弹悬浮窗）
             onWake("test");
         }
-        if (intent != null && "com.margin.home.TEST_DISTILL".equals(intent.getAction())) {
+        if (debug && intent != null && "com.margin.home.TEST_DISTILL".equals(intent.getAction())) {
             // 调试用：立即跑一次偏好蒸馏
             new Thread(new Runnable() {
                 @Override public void run() {
-                    boolean ok = Prefs.distill(getApplicationContext(), Assistant.DEEPSEEK_KEY);
+                    Context ctx = getApplicationContext();
+                    boolean ok = Prefs.distill(ctx, ApiConfig.dsKey(ctx), ApiConfig.dsBase(ctx));
                     Log.i(TAG, "TEST_DISTILL ok=" + ok);
                 }
             }, "test-distill").start();
         }
-        if (intent != null && "com.margin.home.TEST_CHAT".equals(intent.getAction())) {
+        if (debug && intent != null && "com.margin.home.TEST_CHAT".equals(intent.getAction())) {
             Assistant.testChat(getApplicationContext(), intent.getStringExtra("text"));
         }
-        if (intent != null && "com.margin.home.TEST_ASR".equals(intent.getAction())) {
+        if (debug && intent != null && "com.margin.home.TEST_ASR".equals(intent.getAction())) {
             final String path = intent.getStringExtra("path");
             new Thread(new Runnable() {
                 @Override public void run() {
@@ -418,7 +592,7 @@ public class WakeService extends Service {
                 }
             }, "test-asr").start();
         }
-        if (intent != null && "com.margin.home.TEST_FILE".equals(intent.getAction())) {
+        if (debug && intent != null && "com.margin.home.TEST_FILE".equals(intent.getAction())) {
             final String path = intent.getStringExtra("path");
             new Thread(new Runnable() {
                 @Override public void run() { decodeWav(path); }
@@ -444,10 +618,10 @@ public class WakeService extends Service {
             KeywordSpotterConfig config = new KeywordSpotterConfig();
             config.setFeatConfig(feat);
             config.setModelConfig(model);
-            config.setKeywordsFile(keywordAsset());
+            config.setKeywordsFile(keywordAsset(WakeService.this));
             config.setKeywordsScore(1.15f);
             config.setKeywordsThreshold(0.20f);
-            config.setMaxActivePaths(6);
+            config.setMaxActivePaths(4);
             config.setNumTrailingBlanks(1);
             kws = new KeywordSpotter(getAssets(), config);
             OnlineStream stream = kws.createStream("");

@@ -37,14 +37,16 @@ public class CloudTts {
     private static volatile int generation = 0;
     /** 合成或播放中（用于等播报真正结束再恢复音乐）。 */
     private static volatile boolean busy = false;
+    /** 被来电/导航等短暂抢走焦点时暂停，焦点回来后继续。 */
+    private static volatile boolean pausedByFocus = false;
 
     public static boolean isBusy() {
-        return busy;
+        return busy || LocalTts.isBusy();
     }
 
     public static boolean isSpeaking() {
         try {
-            return player != null && player.isPlaying();
+            return LocalTts.isSpeaking() || (player != null && player.isPlaying());
         } catch (Exception ignored) {
             return false;
         }
@@ -53,6 +55,8 @@ public class CloudTts {
     public static void stop() {
         generation++;
         busy = false;
+        pausedByFocus = false;
+        LocalTts.stop();
         try {
             if (player != null) {
                 player.stop();
@@ -63,8 +67,17 @@ public class CloudTts {
         abandonFocus();
     }
 
-    /** 开始播报：按句切分，第一句就绪即播。 */
+    /** 开始播报：端上合成优先，失败或未就绪时回退云端。 */
     public static void speak(final Context ctx, final String text) {
+        // 系统 TTS 合成在设备上完成，省掉建连 + 请求 + 服务端合成 + 下载音频，
+        // 断网也能播。音色和豆包不同，可用 voice.tts.local 关掉。
+        if (LocalTts.enabled(ctx)) {
+            stop();                       // 先停掉上一段（云端或端上）
+            if (LocalTts.speak(ctx, text)) {
+                Log.i(TAG, "speak via local tts, chars=" + text.length());
+                return;
+            }
+        }
         final int myGeneration = ++generation;
         busy = true;
         final List<String> segs = split(text);
@@ -153,8 +166,15 @@ public class CloudTts {
         return out;
     }
 
-    /** 合成一句，写到 seg_N.mp3；失败返回 null。 */
+    /** 合成一句，写到 seg_N.mp3；失败返回 null。命中缓存时直接返回缓存文件。 */
     private static File synthesize(Context ctx, String text, int seq) throws Exception {
+        // 固定短句（唤醒应答、错误提示、常见回复）会反复播报，命中缓存能省掉
+        // 一次完整的 HTTPS 往返 + 服务端合成，通常 300~900ms。
+        File hit = cacheLookup(ctx, text);
+        if (hit != null) {
+            Log.i(TAG, "seg " + seq + " cache hit " + hit.length() + "B");
+            return hit;
+        }
         String body = "{\"user\":{\"uid\":\"margin\"},\"req_params\":{"
                 + "\"text\":\"" + escape(text) + "\","
                 + "\"speaker\":\"" + ApiConfig.ttsVoice(ctx) + "\","
@@ -175,40 +195,155 @@ public class CloudTts {
 
         int code = c.getResponseCode();
         if (code != 200) {
-            Log.w(TAG, "http " + code);
+            // 带上错误正文：401/403 是 Key，402/429 是额度或限流
+            Log.w(TAG, "tts http " + code + " " + errorBody(c));
             return null;
         }
 
         File out = new File(ctx.getCacheDir(), "tts_seg_" + seq + ".mp3");
-        FileOutputStream fos = new FileOutputStream(out);
-        BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
-        String line;
-        int chunks = 0;
-        long bytes = 0;
-        String firstLine = null;
-        while ((line = r.readLine()) != null) {
-            if (firstLine == null) firstLine = line;
-            line = line.trim();
-            if (line.isEmpty()) continue;
-            int i = line.indexOf("\"data\":\"");
-            if (i < 0) continue;
-            int start = i + 8;
-            int end = line.indexOf('"', start);
-            if (end <= start) continue;
-            byte[] audio = Base64.decode(line.substring(start, end), Base64.DEFAULT);
-            fos.write(audio);
-            chunks++;
-            bytes += audio.length;
+        FileOutputStream fos = null;
+        BufferedReader r = null;
+        try {
+            fos = new FileOutputStream(out);
+            r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
+            String line;
+            int chunks = 0;
+            long bytes = 0;
+            String firstLine = null;
+            while ((line = r.readLine()) != null) {
+                if (firstLine == null) firstLine = line;
+                line = line.trim();
+                if (line.isEmpty()) continue;
+                int i = line.indexOf("\"data\":\"");
+                if (i < 0) continue;
+                int start = i + 8;
+                int end = line.indexOf('"', start);
+                if (end <= start) continue;
+                byte[] audio = Base64.decode(line.substring(start, end), Base64.DEFAULT);
+                fos.write(audio);
+                chunks++;
+                bytes += audio.length;
+            }
+            Log.i(TAG, "seg " + seq + " chunks=" + chunks + " bytes=" + bytes);
+            if (chunks == 0 && firstLine != null) {
+                Log.w(TAG, "tts empty, resp=" + (firstLine.length() > 300
+                        ? firstLine.substring(0, 300) : firstLine));
+                return null;
+            }
+            if (bytes > 0) {
+                // 关闭后再落缓存，避免缓存里出现写了一半的文件
+                try { fos.close(); } catch (Exception ignored) { }
+                fos = null;
+                cacheStore(ctx, text, out);
+            }
+            return bytes > 0 ? out : null;
+        } finally {
+            // 异常时也要关，避免文件句柄泄漏导致后续合成失败
+            try { if (fos != null) fos.close(); } catch (Exception ignored) { }
+            try { if (r != null) r.close(); } catch (Exception ignored) { }
         }
-        fos.close();
-        r.close();
-        Log.i(TAG, "seg " + seq + " chunks=" + chunks + " bytes=" + bytes);
-        if (chunks == 0 && firstLine != null) {
-            Log.w(TAG, "tts empty, resp=" + (firstLine.length() > 300
-                    ? firstLine.substring(0, 300) : firstLine));
+    }
+
+    // ── 合成结果缓存 ──────────────────────────────────────────
+    // key = MD5(音色 + 文本)，整体预算 8MB，按最近使用时间淘汰。
+
+    private static final long CACHE_BUDGET_BYTES = 8L * 1024 * 1024;
+    private static final Object cacheLock = new Object();
+
+    private static File cacheDir(Context ctx) {
+        File d = new File(ctx.getCacheDir(), "tts_cache");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    private static String cacheKey(Context ctx, String text) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("MD5");
+            byte[] h = md.digest((ApiConfig.ttsVoice(ctx) + "|" + text).getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder(h.length * 2);
+            for (byte b : h) sb.append(String.format("%02x", b & 0xff));
+            return sb.toString();
+        } catch (Throwable t) {
             return null;
         }
-        return bytes > 0 ? out : null;
+    }
+
+    private static File cacheLookup(Context ctx, String text) {
+        String k = cacheKey(ctx, text);
+        if (k == null) return null;
+        File f = new File(cacheDir(ctx), k + ".mp3");
+        if (!f.exists() || f.length() <= 0) return null;
+        // 命中即刷新时间戳，淘汰才真正按“最近使用”
+        f.setLastModified(System.currentTimeMillis());
+        return f;
+    }
+
+    private static void cacheStore(Context ctx, String text, File src) {
+        String k = cacheKey(ctx, text);
+        if (k == null) return;
+        File dst = new File(cacheDir(ctx), k + ".mp3");
+        java.io.FileInputStream in = null;
+        FileOutputStream out = null;
+        try {
+            in = new java.io.FileInputStream(src);
+            out = new FileOutputStream(dst);
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            out.close();
+            out = null;
+            dst.setLastModified(System.currentTimeMillis());
+        } catch (Throwable t) {
+            Log.w(TAG, "cache store failed", t);
+            // 写一半的文件必须删掉，否则下次命中会播残缺音频
+            try { if (dst.exists()) dst.delete(); } catch (Throwable ignored) { }
+            return;
+        } finally {
+            try { if (in != null) in.close(); } catch (Exception ignored) { }
+            try { if (out != null) out.close(); } catch (Exception ignored) { }
+        }
+        trimCache(ctx, dst);
+    }
+
+    /** 按最近使用时间淘汰，直到总量回到预算内（正在写入的那份永远保留）。 */
+    private static void trimCache(Context ctx, File keep) {
+        synchronized (cacheLock) {
+            try {
+                File[] files = cacheDir(ctx).listFiles();
+                if (files == null) return;
+                long total = 0;
+                for (File f : files) total += f.length();
+                if (total <= CACHE_BUDGET_BYTES) return;
+                java.util.Arrays.sort(files, new java.util.Comparator<File>() {
+                    @Override public int compare(File a, File b) {
+                        return Long.compare(a.lastModified(), b.lastModified());
+                    }
+                });
+                for (File f : files) {
+                    if (total <= CACHE_BUDGET_BYTES) break;
+                    if (keep != null && f.equals(keep)) continue;
+                    long len = f.length();
+                    if (f.delete()) total -= len;
+                }
+                Log.i(TAG, "cache trimmed to " + total + "B");
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    /** 读错误响应正文（截断），用于定位 Key/额度/参数问题。 */
+    private static String errorBody(HttpURLConnection c) {
+        try {
+            java.io.InputStream es = c.getErrorStream();
+            if (es == null) return "";
+            BufferedReader er = new BufferedReader(new InputStreamReader(es, "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = er.readLine()) != null && sb.length() < 300) sb.append(line);
+            er.close();
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /** 播一段并阻塞到播完（或被 stop 打断）。 */
@@ -259,7 +394,31 @@ public class CloudTts {
             am = (android.media.AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
             if (focusListener == null) {
                 focusListener = new android.media.AudioManager.OnAudioFocusChangeListener() {
-                    @Override public void onAudioFocusChange(int change) { }
+                    @Override public void onAudioFocusChange(int change) {
+                        try {
+                            if (change == android.media.AudioManager.AUDIOFOCUS_LOSS) {
+                                // 永久丢失：别的应用要长期占着音频，直接停播
+                                Log.i(TAG, "audio focus lost, stop tts");
+                                stop();
+                            } else if (change
+                                    == android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                                // 来电/导航播报：暂停，等 focus 回来再继续
+                                MediaPlayer p = player;
+                                if (p != null && p.isPlaying()) {
+                                    p.pause();
+                                    pausedByFocus = true;
+                                    Log.i(TAG, "audio focus transient, paused");
+                                }
+                            } else if (change == android.media.AudioManager.AUDIOFOCUS_GAIN) {
+                                if (pausedByFocus) {
+                                    pausedByFocus = false;
+                                    MediaPlayer p = player;
+                                    if (p != null) p.start();
+                                    Log.i(TAG, "audio focus gained, resumed");
+                                }
+                            }
+                        } catch (Throwable ignored) { }
+                    }
                 };
             }
             am.requestAudioFocus(focusListener,

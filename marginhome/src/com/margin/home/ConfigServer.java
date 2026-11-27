@@ -244,11 +244,28 @@ public class ConfigServer {
                         && !"dust".equals(m) && !"stars".equals(m) && !"redflow".equals(m)) m = "fog";
                 int intensity = (int) num(param(q, "intensity"), 100);
                 intensity = Math.max(0, Math.min(100, intensity));
-                boolean nightAuto = !"0".equals(param(q, "nightauto"));
+                String nightMode = param(q, "nightmode");
+                if (nightMode == null || nightMode.isEmpty()) {
+                    nightMode = !"0".equals(param(q, "nightauto"))
+                            ? NightMode.MODE_AUTO : NightMode.MODE_DAY;
+                }
+                nightMode = NightMode.normalizeMode(nightMode);
+                String nightStart = NightMode.normalizeTime(param(q, "nightstart"),
+                        ctx == null ? Settings.DEFAULT_HOME_NIGHT_START : NightMode.start(ctx));
+                String nightEnd = NightMode.normalizeTime(param(q, "nightend"),
+                        ctx == null ? Settings.DEFAULT_HOME_NIGHT_END : NightMode.end(ctx));
                 if (ctx != null) {
                     Settings.setString(ctx, Settings.KEY_HOME_BG_MODE, m);
                     Settings.setInt(ctx, Settings.KEY_HOME_BG_INTENSITY, intensity);
-                    Settings.setBool(ctx, Settings.KEY_HOME_NIGHT_AUTO, nightAuto);
+                    Settings.setString(ctx, Settings.KEY_HOME_NIGHT_MODE, nightMode);
+                    Settings.setBool(ctx, Settings.KEY_HOME_NIGHT_AUTO,
+                            NightMode.MODE_AUTO.equals(nightMode));
+                    Settings.setString(ctx, Settings.KEY_HOME_NIGHT_START, nightStart);
+                    Settings.setString(ctx, Settings.KEY_HOME_NIGHT_END, nightEnd);
+                    // 旧键镜像一份，避免老配置页读不到。
+                    Settings.setString(ctx, Settings.KEY_MUSIC_NIGHT_START, nightStart);
+                    Settings.setString(ctx, Settings.KEY_MUSIC_NIGHT_END, nightEnd);
+                    MainActivity.onNightModeSettingChanged(ctx);
                 }
                 String name;
                 if ("flow".equals(m)) name = "暖纸汇流";
@@ -262,10 +279,18 @@ public class ConfigServer {
             } else if (route.equals("/save_voice")) {
                 String q = query(path);
                 boolean continuous = "1".equals(param(q, "continuous"));
+                boolean asrLocal = !"0".equals(param(q, "asrlocal"));
+                boolean ttsLocal = !"0".equals(param(q, "ttslocal"));
                 if (ctx != null) {
                     Settings.setBool(ctx, Settings.KEY_VOICE_CONTINUOUS, continuous);
+                    Settings.setBool(ctx, Settings.KEY_ASR_LOCAL, asrLocal);
+                    Settings.setBool(ctx, Settings.KEY_TTS_LOCAL, ttsLocal);
+                    // 模型刚打开时预热一次，避免下一句话才现加载 22MB
+                    if (asrLocal) LocalAsr.warmup(ctx);
                 }
-                body = page("连续对话已" + (continuous ? "开启" : "关闭") + "。", null);
+                body = page("语音设置已保存：连续对话" + (continuous ? "开" : "关")
+                        + "，识别走" + (asrLocal ? "本地离线模型" : "云端豆包")
+                        + "，合成走" + (ttsLocal ? "端上 TTS" : "云端豆包") + "。", null);
             } else if (route.equals("/save_wake")) {
                 String q = query(path);
                 String w = param(q, "word");
@@ -292,8 +317,15 @@ public class ConfigServer {
                     Settings.setBool(ctx, Settings.KEY_MUSIC_AUTO_QUEUE, "1".equals(param(q, "autoqueue")));
                     Settings.setBool(ctx, Settings.KEY_MUSIC_NIGHT_VOL, "1".equals(param(q, "nightvol")));
                     Settings.setInt(ctx, Settings.KEY_MUSIC_NIGHT_VOLUME, (int) num(param(q, "level"), 4));
-                    Settings.setString(ctx, Settings.KEY_MUSIC_NIGHT_START, param(q, "start"));
-                    Settings.setString(ctx, Settings.KEY_MUSIC_NIGHT_END, param(q, "end"));
+                    String nightStart = NightMode.normalizeTime(param(q, "start"),
+                            Settings.DEFAULT_HOME_NIGHT_START);
+                    String nightEnd = NightMode.normalizeTime(param(q, "end"),
+                            Settings.DEFAULT_HOME_NIGHT_END);
+                    Settings.setString(ctx, Settings.KEY_HOME_NIGHT_START, nightStart);
+                    Settings.setString(ctx, Settings.KEY_HOME_NIGHT_END, nightEnd);
+                    Settings.setString(ctx, Settings.KEY_MUSIC_NIGHT_START, nightStart);
+                    Settings.setString(ctx, Settings.KEY_MUSIC_NIGHT_END, nightEnd);
+                    ShellStateNotifier.sendIfChanged(ctx);
                 }
                 body = page("音乐设置已保存。", null);
             } else if (route.equals("/reset")) {
@@ -305,6 +337,10 @@ public class ConfigServer {
                         Settings.setInt(ctx, Settings.KEY_MUSIC_COUNT, 6);
                         Settings.setBool(ctx, Settings.KEY_MUSIC_AUTO_QUEUE, true);
                         Settings.setBool(ctx, Settings.KEY_MUSIC_NIGHT_VOL, false);
+                        Settings.setString(ctx, Settings.KEY_HOME_NIGHT_START,
+                                Settings.DEFAULT_HOME_NIGHT_START);
+                        Settings.setString(ctx, Settings.KEY_HOME_NIGHT_END,
+                                Settings.DEFAULT_HOME_NIGHT_END);
                     } else if ("prefs".equals(what) && hook != null) {
                         hook.clearLearnedPrefs();
                     }
@@ -505,8 +541,9 @@ public class ConfigServer {
                 : Settings.getString(ctx, Settings.KEY_HOME_BG_MODE, Settings.DEFAULT_HOME_BG_MODE);
         int intensity = ctx == null ? 100
                 : Settings.getInt(ctx, Settings.KEY_HOME_BG_INTENSITY, 100);
-        boolean nightAuto = ctx == null || Settings.getBool(ctx,
-                Settings.KEY_HOME_NIGHT_AUTO, true);
+        String nightMode = ctx == null ? NightMode.MODE_AUTO : NightMode.mode(ctx);
+        String nightStart = ctx == null ? Settings.DEFAULT_HOME_NIGHT_START : NightMode.start(ctx);
+        String nightEnd = ctx == null ? Settings.DEFAULT_HOME_NIGHT_END : NightMode.end(ctx);
         StringBuilder sb = new StringBuilder();
         sb.append("<h1>主页背景</h1>")
           .append("<div class=\"sub\">暖雾是日常默认；暖纸汇流是彩蛋。背景只动在留白里，不抢时钟和卡片。</div>")
@@ -530,13 +567,21 @@ public class ConfigServer {
           .append("<label>强度（0–100）</label>")
           .append("<input name=\"intensity\" type=\"number\" min=\"0\" max=\"100\" value=\"")
           .append(intensity).append("\">")
-          .append("<label>夜航自动（22:00–07:00）</label>")
-          .append("<select name=\"nightauto\">")
-          .append("<option value=\"1\"").append(nightAuto ? " selected" : "").append(">开启</option>")
-          .append("<option value=\"0\"").append(!nightAuto ? " selected" : "").append(">关闭</option>")
+          .append("<label>夜航模式</label><select name=\"nightmode\">")
+          .append("<option value=\"auto\"").append(NightMode.MODE_AUTO.equals(nightMode) ? " selected" : "")
+          .append(">自动（按时段）</option>")
+          .append("<option value=\"day\"").append(NightMode.MODE_DAY.equals(nightMode) ? " selected" : "")
+          .append(">日间（不自动切）</option>")
+          .append("<option value=\"night\"").append(NightMode.MODE_NIGHT.equals(nightMode) ? " selected" : "")
+          .append(">夜间（强制星空）</option>")
           .append("</select>")
+          .append("<label>夜航时段（与夜间音量共用）</label>")
+          .append("<input name=\"nightstart\" value=\"").append(escapeAttr(nightStart))
+          .append("\" placeholder=\"22:00\">")
+          .append("<input name=\"nightend\" value=\"").append(escapeAttr(nightEnd))
+          .append("\" placeholder=\"07:00\">")
           .append("<div class=\"hint\">汇流模式在 MT8167 上建议先用 35–55；暖雾建议 70–100。"
-                  + "切换后主页立即生效；锁屏、待机变暗和打开控制中心时会自动暂停。</div>")
+                  + "夜航状态和时段会同步给 Shell 控制中心；锁屏、待机变暗和打开控制中心时背景会自动暂停。</div>")
           .append("<button type=\"submit\">保存主页背景</button></form>");
         return sb.toString();
     }
@@ -567,6 +612,10 @@ public class ConfigServer {
           .append("<button type=\"submit\">保存唤醒词</button></form>");
         boolean continuous = ctx == null || Settings.getBool(ctx,
                 Settings.KEY_VOICE_CONTINUOUS, true);
+        boolean asrLocal = ctx == null || Settings.getBool(ctx,
+                Settings.KEY_ASR_LOCAL, true);
+        boolean ttsLocal = ctx == null || Settings.getBool(ctx,
+                Settings.KEY_TTS_LOCAL, true);
         sb.append("<form action=\"/save_voice\" method=\"get\">")
           .append("<label>连续对话</label><select name=\"continuous\">")
           .append("<option value=\"1\"").append(continuous ? " selected" : "")
@@ -575,7 +624,21 @@ public class ConfigServer {
           .append(">关闭（每轮都要说唤醒词）</option>")
           .append("</select><div class=\"hint\">开启后，回答完会自动进入 follow-up 聆听窗口；"
                   + "窗口内说话不需要再说「小布小布」。</div>")
-          .append("<button type=\"submit\">保存连续对话设置</button></form>");
+          .append("<label>语音识别</label><select name=\"asrlocal\">")
+          .append("<option value=\"1\"").append(asrLocal ? " selected" : "")
+          .append(">本地离线模型（sherpa-onnx，音频不出设备）</option>")
+          .append("<option value=\"0\"").append(!asrLocal ? " selected" : "")
+          .append(">云端豆包 ASR（需要联网）</option>")
+          .append("</select><div class=\"hint\">本地模型随 APK 安装，先说唤醒词再说话；"
+                  + "识别质量略低于云端，但断网、隐私场景完全可用。</div>")
+          .append("<label>语音合成</label><select name=\"ttslocal\">")
+          .append("<option value=\"1\"").append(ttsLocal ? " selected" : "")
+          .append(">端上系统 TTS（更快、离线）</option>")
+          .append("<option value=\"0\"").append(!ttsLocal ? " selected" : "")
+          .append(">云端豆包 TTS（音色更接近小布）</option>")
+          .append("</select><div class=\"hint\">端上合成没有网络往返；如果系统没装中文语音包，"
+                  + "会自动回退云端。</div>")
+          .append("<button type=\"submit\">保存语音设置</button></form>");
         return sb.toString();
     }
 
@@ -840,8 +903,8 @@ public class ConfigServer {
         boolean auto = Settings.getBool(ctx, Settings.KEY_MUSIC_AUTO_QUEUE, true);
         boolean night = Settings.getBool(ctx, Settings.KEY_MUSIC_NIGHT_VOL, false);
         int level = Settings.getInt(ctx, Settings.KEY_MUSIC_NIGHT_VOLUME, 4);
-        String start = Settings.getString(ctx, Settings.KEY_MUSIC_NIGHT_START, "22:00");
-        String end = Settings.getString(ctx, Settings.KEY_MUSIC_NIGHT_END, "07:00");
+        String start = ctx == null ? Settings.DEFAULT_HOME_NIGHT_START : NightMode.start(ctx);
+        String end = ctx == null ? Settings.DEFAULT_HOME_NIGHT_END : NightMode.end(ctx);
         return "<h1 style=\"margin-top:30px\">音乐</h1>"
                 + "<div class=\"sub\">点歌时一次往歌单里放几首，以及夜里自动把音量压低。</div>"
                 + "<form action=\"/music\" method=\"get\">"

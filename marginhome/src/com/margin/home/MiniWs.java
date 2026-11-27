@@ -30,6 +30,11 @@ public class MiniWs implements Closeable {
         raw.setSoTimeout(timeoutMs);
         SSLSocketFactory f = (SSLSocketFactory) SSLSocketFactory.getDefault();
         ssl = (SSLSocket) f.createSocket(raw, host, port, true);
+        // 默认 SSLSocketFactory 只校验证书链、不校验主机名，中间人可用任意
+        // 合法证书冒充目标域名。显式打开 HTTPS 端点校验（API 20+ 可用）。
+        javax.net.ssl.SSLParameters params = ssl.getSSLParameters();
+        params.setEndpointIdentificationAlgorithm("HTTPS");
+        ssl.setSSLParameters(params);
         ssl.startHandshake();
         in = ssl.getInputStream();
         out = ssl.getOutputStream();

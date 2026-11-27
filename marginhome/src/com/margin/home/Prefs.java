@@ -31,7 +31,6 @@ import java.util.Locale;
 public class Prefs {
 
     private static final String TAG = "Prefs";
-    private static final String ENDPOINT = "https://api.deepseek.com/chat/completions";
     private static final String MODEL = "deepseek-chat";
     private static final long DISTILL_MIN_AGE_MS = 20L * 3600 * 1000;
     private static final int MIN_EVENTS = 5;
@@ -69,6 +68,8 @@ public class Prefs {
     /** 记一轮对话。 */
     public static synchronized void logTurn(Context ctx, String user, String tools, String reply) {
         if (ctx == null) return;
+        // 原话落盘是偏好学习的数据源，但属于敏感内容；允许用户在设置里关掉
+        if (!Settings.getBool(ctx, Settings.KEY_VOICE_EVENT_LOG, true)) return;
         try {
             File f = eventsFile(ctx);
             if (f.length() > MAX_EVENTS_BYTES) rotate(ctx);
@@ -187,7 +188,7 @@ public class Prefs {
     // ---------------- 蒸馏 ----------------
 
     /** 后台线程调用：到点就蒸馏一次。 */
-    public static synchronized boolean distillIfDue(Context ctx, String key) {
+    public static synchronized boolean distillIfDue(Context ctx, String key, String endpoint) {
         try {
             long last = 0;
             JSONObject p = readPrefs(ctx);
@@ -196,7 +197,7 @@ public class Prefs {
             int lines = countLines(eventsFile(ctx));
             if (lines < MIN_EVENTS || age < DISTILL_MIN_AGE_MS) return false;
             Log.i(TAG, "distill due, events=" + lines + " ageH=" + (age / 3600000));
-            return distill(ctx, key);
+            return distill(ctx, key, endpoint);
         } catch (Exception e) {
             Log.w(TAG, "distillIfDue failed", e);
             return false;
@@ -204,7 +205,7 @@ public class Prefs {
     }
 
     /** 立即蒸馏（调试/首次可用）。 */
-    public static synchronized boolean distill(Context ctx, String key) {
+    public static synchronized boolean distill(Context ctx, String key, String endpoint) {
         try {
             List<String> lines = tailLines(eventsFile(ctx), MAX_LOG_LINES);
             if (lines.isEmpty()) return false;
@@ -219,7 +220,9 @@ public class Prefs {
                     .put("temperature", 0.2)
                     .put("max_tokens", 400);
 
-            HttpURLConnection c = (HttpURLConnection) new URL(ENDPOINT).openConnection();
+            if (key == null || key.trim().isEmpty()) return false;
+            if (endpoint == null || endpoint.trim().isEmpty()) endpoint = "https://api.deepseek.com/chat/completions";
+            HttpURLConnection c = (HttpURLConnection) new URL(endpoint).openConnection();
             c.setRequestMethod("POST");
             c.setConnectTimeout(8000);
             c.setReadTimeout(30000);

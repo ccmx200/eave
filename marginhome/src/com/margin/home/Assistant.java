@@ -30,6 +30,8 @@ public class Assistant {
 
     public static final String ACTION_STATE = "com.margin.home.ASSISTANT_STATE";
     private static final String TAG = "Assistant";
+    private static volatile JSONArray TOOL_CACHE;
+    private static final Object TOOL_LOCK = new Object();
     /** 当前麦克风电平（0~1），给聆听波形用。 */
     public static volatile float micLevel = 0f;
     /** 配置里填过就用配置；仓库版本不保存内置密钥。 */
@@ -68,6 +70,18 @@ public class Assistant {
             + "【其他工具】调音量 set_volume(0–15)；提醒 set_reminder(minutes 或 at HH:mm)/list_reminders/cancel_reminders；"
             + "打开应用 open_app；备忘录 memo_add/memo_list/memo_clear；每天播报 set_briefing/cancel_briefing；"
             + "系统导航 system_nav(back/home/recents)。取消提醒能定位到具体一条就传 text 或 at，只有“全部取消”才不传。\n"
+            + "【记账】用户说“记一笔/花了多少/记下 XX 元”时调用 ledger_add，金额放 amount（纯数字，元），"
+            + "能判断类别就填 category（餐饮/交通/购物/娱乐/医疗/其他），并补 note；"
+            + "问“这个月花了多少/账单/汇总”时调用 ledger_summary，工具会返回文本并自动弹出账单卡片，"
+            + "不要再自己算账或复述数字以外的解释。\n"
+            + "【卡片】天气对比、单词释义、翻译、账单、快递、菜谱等结构化信息，用 show_card 展示，"
+            + "把结构化数据写进 json 参数；简单一句话能答清楚的不要用。调用后正文只说一两句引导，"
+            + "不要把卡片内容念出来，也不要提“卡片/JSON/字段”。\n"
+            + "【更多工具】问“后几天/未来三天天气”用 get_forecast；“有什么建议/推荐点什么”用 get_suggestions；"
+            + "“打开小布空间/看看待办”用 open_space；“定时关机/熄屏/早上亮屏”用 set_power_schedule；"
+            + "“睡前 N 分钟关音乐/定时停止播放”用 sleep_timer(minutes)。这些都必须调用工具，不要口头编造。\n"
+            + "【画面唤醒】小度屏幕的“有人走近就亮屏”：开/关/暂停用 set_motion_wake(action=on|off|pause|status)，"
+            + "status 会回报监测是否在运行。用户说“画面唤醒开着吗/别让它亮”时调用它，不要口头编造状态。\n"
             + "【边界】不知道/做不到直接说；不编造结果；不主动复述用户偏好，不用“根据你的偏好/按照你的要求”开头；"
             + "不要每句叫用户名字；适度玩笑，每次只玩一个，不油腻。";
 
@@ -80,9 +94,11 @@ public class Assistant {
     private static volatile boolean followUpDecided = false;
     private static volatile long lastActivityAt = 0L;
     private static volatile boolean restartAfter = false;
+    /** 保护 busy/interrupted/restartAfter/resumeAfter 的复合翻转，避免收尾竞争。 */
+    private static final Object stateLock = new Object();
     private static final Weather weather = new Weather();
 
-    /** 多轮上下文：最近几轮 user/assistant 消息（2 分钟无对话自动清空）。 */
+    /** 多轮上下文：最近几轮 user/assistant 消息（超过 SESSION_TTL_MS 自动清空）。 */
     private static final java.util.List<JSONObject> history = new java.util.ArrayList<JSONObject>();
     private static long lastChatAt = 0L;
     /** 轮次序号：看门狗据此判断自己是否还属于当前这轮。 */
@@ -97,12 +113,36 @@ public class Assistant {
 
     public static boolean isBusy() { return busy; }
 
+    /**
+     * 播报期间再次说出唤醒词：停掉 TTS、中止本轮，收尾后重新聆听。
+     * 由 WakeService 的第二路 KWS 线程调用；不走 MainActivity 的唤醒广播，
+     * 因此不受 700ms 物理唤醒去重的限制。
+     */
+    public static void onBargeIn(Context ctx) {
+        synchronized (stateLock) {
+            if (!busy) return;
+            Log.i(TAG, "barge-in: stop TTS and relisten");
+            interrupted = true;
+            restartAfter = true;
+        }
+        CloudTts.stop();
+        send(ctx, "listening", "我在听，请说…");
+    }
+
+    /** TTS 播自己的回答时可能念出唤醒词，这种内容不启用插话检测，避免自触发。 */
+    private static boolean mentionsWakeWord(Context ctx, String text) {
+        if (text == null || ctx == null) return false;
+        return text.contains("小布") || text.contains("小度");
+    }
+
     /** 面板被关掉：中止本轮（停 TTS、停止录音），本轮收尾后恢复音乐。 */
     public static void cancel() {
         // 面板关闭晚于本轮收尾（done 后 2.2s），此时不能再打断播报
-        if (!busy) return;
-        interrupted = true;
-        restartAfter = false;
+        synchronized (stateLock) {
+            if (!busy) return;
+            interrupted = true;
+            restartAfter = false;
+        }
         CloudTts.stop();
     }
 
@@ -110,6 +150,7 @@ public class Assistant {
     public static void testChat(final android.content.Context ctx, final String text) {
         appContext = ctx.getApplicationContext();
         try { AsrClient.setContext(appContext); } catch (Throwable ignored) { }
+        LocalAsr.warmup(appContext);
         interrupted = false;
         new Thread(new Runnable() {
             @Override public void run() {
@@ -118,7 +159,7 @@ public class Assistant {
                     send(ctx, "user", text);
                     send(ctx, "thinking", "正在思考…");
                     String reply = chat(ctx, text);
-                    Log.i(TAG, "TEST_CHAT reply=" + reply);
+                    Log.i(TAG, "TEST_CHAT reply chars=" + (reply == null ? 0 : reply.length()));
                     if (reply != null && !reply.isEmpty()) say(ctx, reply);
                     long ttsEnd = System.currentTimeMillis() + 5000;
         while (CloudTts.isBusy() && System.currentTimeMillis() < ttsEnd) {
@@ -134,18 +175,33 @@ public class Assistant {
 
     public static void start(final Context ctx) {
         appContext = ctx.getApplicationContext();
-        if (busy) {
-            // 打断：立刻停掉正在播报的 TTS，让本轮尽快收尾，然后重新聆听
-            interrupted = true;
-            restartAfter = true;
+        // 预热端上合成引擎：否则第一次唤醒的应答还要等地初始化（200~500ms）
+        LocalTts.warmup(appContext);
+        // 端上识别模型 20MB+，第一次加载要 1~3 秒；服务启动时就开始读，别等用户开口
+        LocalAsr.warmup(appContext);
+        final int round;
+        final boolean restarting;
+        synchronized (stateLock) {
+            if (busy) {
+                // 打断：让本轮尽快收尾；restartAfter 由本轮 finish 消费后重新聆听
+                interrupted = true;
+                restartAfter = true;
+                restarting = true;
+                round = roundId;
+            } else {
+                busy = true;
+                interrupted = false;
+                restartAfter = false;
+                restarting = false;
+                round = ++roundId;
+            }
+        }
+        if (restarting) {
             CloudTts.stop();
             send(ctx, "listening", "我在听，请说…");
             return;
         }
-        busy = true;
-        interrupted = false;
         WakeService.suspended = true;
-        final int round = ++roundId;
         lastActivityAt = System.currentTimeMillis();
         new Thread(new Runnable() {
             @Override public void run() {
@@ -166,7 +222,13 @@ public class Assistant {
         // Provider 预热会阻塞十几秒，同步调会把界面卡死。
         new Thread(new Runnable() {
             @Override public void run() {
-                if (!resumeAfter) resumeAfter = musicPlaying();
+                // 查询可能很慢；拿到结果后必须确认仍是本轮，否则旧轮的异步回调
+                // 会在新一轮收尾时把 resumeAfter 重新置回 true。
+                boolean playing = musicPlaying();
+                synchronized (stateLock) {
+                    if (round != roundId || !busy || interrupted) return;
+                    if (!resumeAfter) resumeAfter = playing;
+                }
                 if (resumeAfter) musicCmd("pause");
             }
         }, "pause-music").start();
@@ -174,8 +236,13 @@ public class Assistant {
         new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    // 唤醒服务收到 suspended 后才释放麦克风，稍等一下避免抢不到
-                    try { Thread.sleep(150); } catch (InterruptedException ignored) { }
+                    // 等常驻 KWS 真正把麦克风让出来：一次 read 就是 200ms，
+                    // 固定 sleep 150ms 经常抢不到，导致首字被吞或直接“没听清”。
+                    long micWait = System.currentTimeMillis() + 800;
+                    while (!WakeService.micReleased && System.currentTimeMillis() < micWait) {
+                        try { Thread.sleep(30); } catch (InterruptedException ignored) { break; }
+                    }
+                    if (!WakeService.micReleased) Log.w(TAG, "mic not released in 800ms, go anyway");
                     // 先喊一声「在呢」再收音；第一次走豆包 TTS 并缓存，之后本地秒播
                     String ack = wakeAckPhrase();
                     send(ctx, "speaking", ack);
@@ -186,7 +253,7 @@ public class Assistant {
                 } catch (Exception e) {
                     Log.e(TAG, "assistant failed", e);
                 } finally {
-                    finish(ctx);
+                    finish(ctx, round);
                 }
             }
         }, "assistant").start();
@@ -202,41 +269,138 @@ public class Assistant {
         int maxTurns = continuous ? 50 : 1;
         for (int turn = 0; turn < maxTurns; turn++) {
             if (interrupted) return;
+            long turnStart = System.currentTimeMillis();
+            long mark = turnStart;
             if (turn > 0) {
                 send(ctx, "followup", "还可以继续说…");
                 try { Thread.sleep(280); } catch (InterruptedException ignored) { return; }
             }
-            short[] pcm = record(turn == 0 ? 5000 : 6000);
-            if (interrupted) return;
+            Utterance utt = new Utterance();
+            short[] pcm = record(turn == 0 ? 5000 : 6000, utt);
+            long tRec = System.currentTimeMillis();
+            Log.i(TAG, "TIMING turn=" + turn + " record=" + (tRec - mark) + "ms");
+            mark = tRec;
+            if (interrupted) {
+                if (utt.asr != null) utt.asr.abort();
+                if (utt.local != null) utt.local.abort();
+                return;
+            }
             if (pcm == null || pcm.length < 4800) {
+                if (utt.asr != null) utt.asr.abort();
+                if (utt.local != null) utt.local.abort();
                 Log.i(TAG, "turn " + turn + " no speech");
                 break;
             }
             send(ctx, "waiting", "正在识别…");
-            String text = AsrClient.transcribe(pcm, pcm.length, 12000);
-            Log.i(TAG, "ASR: " + text);
+            String text;
+            boolean localAsr = utt.local != null;
+            if (localAsr) {
+                // 端上识别：录音期间已经喂完特征，这里只等解码，不产生任何网络请求。
+                text = utt.local.finish(15000);
+            } else {
+                text = utt.asr != null ? utt.asr.finish(12000) : null;
+                long asrTook = System.currentTimeMillis() - mark;
+                // 流式失败且失败得很快（多半是连不上/握手被拒）时，用整段识别兜一次；
+                // 已经等很久的情况不再重试，避免用户白等两个超时。
+                if ((text == null || text.startsWith("ERR:")) && asrTook < 6000) {
+                    Log.w(TAG, "stream asr failed (" + text + "), fallback to batch");
+                    String batch = AsrClient.transcribe(pcm, pcm.length, 12000);
+                    if (batch != null && !batch.startsWith("ERR:")) text = batch;
+                    else if (text == null) text = batch;
+                }
+            }
+            long tAsr = System.currentTimeMillis();
+            Log.i(TAG, "TIMING turn=" + turn + " asr=" + (tAsr - mark) + "ms source="
+                    + (localAsr ? "local" : "cloud"));
+            mark = tAsr;
+            if (text != null && !text.startsWith("ERR:")) {
+                // 只记长度，不把对话正文写进 logcat
+                Log.i(TAG, "ASR chars=" + text.length());
+            } else {
+                Log.w(TAG, "ASR failed: " + text);
+            }
             if (interrupted) return;
             if (text == null || text.startsWith("ERR:") || text.trim().isEmpty()) {
-                say(ctx, "我没听清，再说一遍好吗");
+                String tip;
+                if (text == null || text.trim().isEmpty()) {
+                    tip = "我没听清，再说一遍好吗";
+                } else if (text.startsWith("ERR:io:") || text.startsWith("ERR:timeout")) {
+                    tip = "网络没连上，等会儿再试";
+                } else if (text.startsWith("ERR:local:")) {
+                    // 本地模式不会偷偷改走云端，免得用户以为“离线可用”其实在联网
+                    tip = "本地语音模型没准备好，稍后再试";
+                    Log.w(TAG, "local asr error: " + text);
+                } else if (text.startsWith("ERR:srv:")) {
+                    tip = "语音服务出错了，等会儿再试";
+                } else {
+                    tip = "识别出错了，再说一遍好吗";
+                }
+                say(ctx, tip);
                 break;
             }
             send(ctx, "user", text);
             send(ctx, "thinking", "正在思考…");
             followUpWanted = false;
             followUpDecided = false;
-            String reply = chat(ctx, text);
-            Log.i(TAG, "LLM: " + reply + " followUp=" + followUpWanted + " decided=" + followUpDecided);
+            String reply;
+            try {
+                reply = chat(ctx, text);
+            } catch (Exception e) {
+                Log.w(TAG, "chat failed", e);
+                reply = null;
+            }
+            long tLlm = System.currentTimeMillis();
+            Log.i(TAG, "TIMING turn=" + turn + " llm=" + (tLlm - mark) + "ms");
+            mark = tLlm;
+            Log.i(TAG, "LLM chars=" + (reply == null ? -1 : reply.length())
+                    + " followUp=" + followUpWanted + " decided=" + followUpDecided);
             if (interrupted) return;
-            if (reply != null && !reply.isEmpty()) say(ctx, reply);
+            if (reply == null) {
+                say(ctx, "网络好像开小差了，等会儿再试");
+                break;
+            }
+            // 模型漏调 set_follow_up 时，把“要不要继续”的决策与 TTS 播放并行；
+            // 原来要等播完再发一次 LLM，用户每轮多等 1~2 秒。
+            final String decisionText = text;
+            final String decisionReply = reply;
+            final boolean needDecision = continuous && !followUpDecided && !userWantsEnd(text);
+            final boolean[] decision = new boolean[1];
+            final boolean[] decisionReady = new boolean[1];
+            Thread decisionThread = null;
+            if (needDecision) {
+                decisionThread = new Thread(new Runnable() {
+                    @Override public void run() {
+                        boolean d = decideFollowUp(appContext, decisionText, decisionReply);
+                        synchronized (decision) {
+                            decision[0] = d;
+                            decisionReady[0] = true;
+                        }
+                        Log.i(TAG, "DeepSeek follow-up decision=" + d);
+                    }
+                }, "followup-decision");
+                decisionThread.setDaemon(true);
+                decisionThread.start();
+            }
+            if (!reply.isEmpty()) say(ctx, reply);
+            long tTts = System.currentTimeMillis();
+            Log.i(TAG, "TIMING turn=" + turn + " tts=" + (tTts - mark)
+                    + "ms total=" + (tTts - turnStart) + "ms");
             if (interrupted) return;
             if (!continuous) break;
-            // 模型漏调 set_follow_up 时，再向 DeepSeek 强制要一次决策；不能本地猜。
-            if (!followUpDecided) {
-                if (!userWantsEnd(text)) {
-                    send(ctx, "followup", "正在判断要不要继续听…");
-                    followUpWanted = decideFollowUp(ctx, text, reply);
-                    Log.i(TAG, "DeepSeek follow-up decision=" + followUpWanted);
+            if (needDecision && decisionThread != null) {
+                long tDecision = System.currentTimeMillis();
+                try { decisionThread.join(4000); } catch (InterruptedException ignored) { }
+                synchronized (decision) {
+                    if (decisionReady[0]) {
+                        followUpWanted = decision[0];
+                    } else {
+                        // 决策没在 TTS 结束前回来，就别再让用户干等，直接收尾
+                        Log.w(TAG, "follow-up decision timeout, stop listening");
+                        followUpWanted = false;
+                    }
                 }
+                Log.i(TAG, "TIMING turn=" + turn + " followupWait="
+                        + (System.currentTimeMillis() - tDecision) + "ms");
             }
             // 明确的结束语优先于模型判断（但“不用了，然后陪我聊”不算）。
             if (userWantsEnd(text)) followUpWanted = false;
@@ -256,6 +420,16 @@ public class Assistant {
      * 之后直接用本地文件播，避免每次唤醒都等网络。
      */
     private static void playWakeAck(Context ctx, String phrase) {
+        // 端上合成开启时直接走本地引擎：不用等云端，音色也和后续回答一致
+        if (LocalTts.enabled(ctx)) {
+            CloudTts.speak(ctx, phrase);
+            long end = System.currentTimeMillis() + 5000;
+            while (CloudTts.isBusy() && System.currentTimeMillis() < end) {
+                if (interrupted) { CloudTts.stop(); return; }
+                try { Thread.sleep(60); } catch (InterruptedException ignored) { return; }
+            }
+            return;
+        }
         int idx = 0;
         for (int i = 0; i < WAKE_ACKS.length; i++) {
             if (WAKE_ACKS[i].equals(phrase)) { idx = i; break; }
@@ -318,6 +492,8 @@ public class Assistant {
     private static void say(Context ctx, String text) {
         send(ctx, "reply", text);
         send(ctx, "speaking", "正在回答…");
+        boolean bargeInEnabled = Settings.getBool(ctx, Settings.KEY_VOICE_BARGE_IN, true)
+                && !mentionsWakeWord(ctx, text);
         CloudTts.speak(ctx, text);
         // 1) 等 TTS 真正结束（合成 + 播放）；2) 同时保证文字有足够阅读时间。
         //    合成失败（比如文本太长返回 0 段）时，也不能字刚出来就收面板。
@@ -326,28 +502,43 @@ public class Assistant {
         // 长故事/长播报可能超过 90 秒；硬等 5 分钟，且等待期间持续标记活动，
         // 避免 120 秒无活动看门狗把长 TTS 当成卡死。
         long hardEnd = start + 300000L;
-        while (System.currentTimeMillis() < hardEnd) {
-            lastActivityAt = System.currentTimeMillis();
-            if (interrupted) {
-                CloudTts.stop();
-                return;
+        try {
+            while (System.currentTimeMillis() < hardEnd) {
+                lastActivityAt = System.currentTimeMillis();
+                // 起播 300ms 后再开检测：避 opening 的提示音/电流声，
+                // 也避免 TTS 合成阶段就抢麦克风。
+                if (bargeInEnabled && start + 300L <= System.currentTimeMillis()
+                        && CloudTts.isSpeaking()) {
+                    bargeInEnabled = false;   // 只启动一次
+                    WakeService.startBargeIn(ctx);
+                }
+                if (interrupted) {
+                    CloudTts.stop();
+                    return;
+                }
+                boolean ttsDone;
+                try { ttsDone = !CloudTts.isBusy() && !CloudTts.isSpeaking(); }
+                catch (Throwable t) { ttsDone = !CloudTts.isBusy(); }
+                boolean shownEnough = System.currentTimeMillis() - start >= minShow;
+                if (ttsDone && shownEnough) break;
+                try { Thread.sleep(120); } catch (InterruptedException ignored) { return; }
             }
-            boolean ttsDone;
-            try { ttsDone = !CloudTts.isBusy() && !CloudTts.isSpeaking(); }
-            catch (Throwable t) { ttsDone = !CloudTts.isBusy(); }
-            boolean shownEnough = System.currentTimeMillis() - start >= minShow;
-            if (ttsDone && shownEnough) break;
-            try { Thread.sleep(120); } catch (InterruptedException ignored) { return; }
+        } finally {
+            // 下一轮 record() 要独占麦克风，这里必须等插话检测线程释放。
+            WakeService.stopBargeIn();
         }
     }
 
-    private static void finish(Context ctx) {
-        interrupted = false;
-        boolean restart = restartAfter;
-        restartAfter = false;
+    private static void finish(Context ctx, final int myRound) {
+        // 耗时操作（等 TTS、恢复音乐）放到锁外；进入时先取一份本轮快照。
+        boolean resume;
+        synchronized (stateLock) {
+            if (myRound != roundId || !busy) return;   // 旧轮收尾，不能动新轮状态
+            resume = resumeAfter && !restartAfter;
+            if (resume) resumeAfter = false;
+        }
         // 被打断但还要重新聆听时不恢复音乐：保持安静，等新一轮结束再放回来
-        if (resumeAfter && !restart) {
-            resumeAfter = false;
+        if (resume) {
             // 等 TTS 合成 + 播放真正结束再恢复音乐（合成常比朗读还久）
             long end = System.currentTimeMillis() + 20000;
             while (CloudTts.isBusy() && System.currentTimeMillis() < end) {
@@ -356,8 +547,18 @@ public class Assistant {
             musicCmd("resume");
         }
         send(ctx, "done", "");
-        WakeService.suspended = false;
-        busy = false;
+        // 关键：清 interrupted / 消费 restartAfter / 释放 busy 必须原子。
+        // 否则收尾这几十毫秒里进来的新唤醒会设置 restartAfter= true，
+        // 却被这里无条件 interrupted=false 吞掉，导致打断失效。
+        boolean restart;
+        synchronized (stateLock) {
+            if (myRound != roundId || !busy) return;
+            restart = restartAfter;
+            restartAfter = false;
+            interrupted = false;
+            WakeService.suspended = false;
+            busy = false;
+        }
         if (restart) {
             try { Thread.sleep(120); } catch (InterruptedException ignored) { }
             start(ctx);
@@ -374,8 +575,11 @@ public class Assistant {
         ctx.sendBroadcast(i);
     }
 
-    private static short[] record() {
-        return record(5000);
+    /** 一轮录音的产物：PCM 与已经在推流的识别会话（本地或云端，二选一）。 */
+    private static final class Utterance {
+        short[] pcm;
+        AsrClient.Session asr;
+        LocalAsr.Session local;
     }
 
     /**
@@ -383,9 +587,12 @@ public class Assistant {
      * - 300ms 预录环形缓冲，避免首字被切
      * - 噪声底 EMA，门限随环境变化
      * - 说完静音 700ms 结束，单轮最长 15s
+     * - 同时把音频喂给识别会话（本地 sherpa-onnx 或云端流式），录完只等最终结果
      */
-    private static short[] record(int noSpeechMs) {
+    private static short[] record(int noSpeechMs, Utterance utt) {
         AudioRecord rec = null;
+        AsrClient.Session asr = null;
+        LocalAsr.Session local = null;
         try {
             int sr = 16000;
             int min = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO,
@@ -394,6 +601,16 @@ public class Assistant {
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
                     Math.max(min * 2, sr * 2));
             rec.startRecording();
+            // 建连与推流都在录音期间跑：说完时服务端已经有整段音频，
+            // 只需要发结束帧等最终结果，省掉一次建连 + 整段上传的往返。
+            // 本地模式下不建任何网络连接，音频只进 sherpa-onnx。
+            if (appContext != null && LocalAsr.enabled(appContext)) {
+                local = LocalAsr.Session.begin(appContext);
+                if (utt != null) utt.local = local;
+            } else if (appContext != null) {
+                asr = AsrClient.Session.begin(appContext);
+                if (utt != null) utt.asr = asr;
+            }
 
             java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
             java.util.ArrayDeque<short[]> preRoll = new java.util.ArrayDeque<short[]>();
@@ -417,6 +634,9 @@ public class Assistant {
                     continue;
                 }
                 lastData = nowMs;
+                // 边录边传：所有帧（含静音与预录）直接进识别，端点由本地/服务端自己判断
+                if (local != null) local.feed(buf, n);
+                else if (asr != null) asr.feed(buf, n);
                 int peak = 0;
                 long sumSq = 0;
                 for (int i = 0; i < n; i++) {
@@ -459,9 +679,12 @@ public class Assistant {
                 out[i] = (short) ((bytes[i * 2] & 0xff) | (bytes[i * 2 + 1] << 8));
             }
             Log.i(TAG, "recorded samples=" + out.length + " maxPeak=" + maxPeak);
+            if (utt != null) utt.pcm = out;
             return out;
         } catch (Exception e) {
             Log.e(TAG, "record failed", e);
+            if (asr != null) asr.abort();
+            if (local != null) local.abort();
             return null;
         } finally {
             if (rec != null) {
@@ -624,24 +847,29 @@ public class Assistant {
                 && !t.contains("歌") && !t.contains("音乐") && !t.contains("播放")) return null;
 
         // 9) 音乐
-        resumeAfter = false;
+        // 注意：resumeAfter 只能在真正命中播放动作时清掉。以前一进这一段就清，
+        // 结果「来首音乐」这类没命中关键词、又交给 LLM 的句子会让唤醒时暂停的歌不再恢复。
         if (t.contains("暂停") || t.equals("停") || t.contains("停一下")
                 || t.contains("停下") || t.contains("别放了") || t.contains("关闭音乐")) {
+            resumeAfter = false;
             musicCmd("pause");
             return "已暂停，想听随时说一声。";
         }
         if (t.contains("继续") || t.contains("接着放") || t.contains("别停")) {
+            resumeAfter = false;
             musicCmd("resume");
             return "继续播放。";
         }
         if (t.contains("下一首") || t.contains("下一曲") || t.contains("切歌")
                 || t.contains("换一首") || t.contains("换歌") || t.contains("跳过")) {
+            resumeAfter = false;
             musicCmd("next");
             JSONObject o = nowPlaying();
             String title = o == null ? "" : o.optString("title", "");
             return title.isEmpty() ? "切好了。" : "切好了，现在放的是《" + title + "》。";
         }
         if (t.contains("上一首") || t.contains("上一曲")) {
+            resumeAfter = false;
             musicCmd("prev");
             JSONObject o = nowPlaying();
             String title = o == null ? "" : o.optString("title", "");
@@ -703,11 +931,15 @@ public class Assistant {
             synchronized (history) {
                 lastChatAt = System.currentTimeMillis();
             }
+            // 本地快捷回复不走 LLM，follow-up 也本地决定：回答在提问/等确认时才继续开麦，
+            // 避免 runTurns 再发一次 decideFollowUp 请求（多 1~2 秒 + token）。
+            followUpWanted = !userWantsEnd(userText) && asksQuestion(fast);
+            followUpDecided = true;
             return fast;
         }
         long now = System.currentTimeMillis();
         synchronized (history) {
-            // 2 分钟没有说话就当作新会话，避免旧上下文串味
+            // 30 分钟没有说话就当作新会话，避免旧上下文串味
             if (now - lastChatAt > SESSION_TTL_MS) history.clear();
             lastChatAt = now;
         }
@@ -795,7 +1027,17 @@ public class Assistant {
                 String name = call.getJSONObject("function").optString("name");
                 String args = call.getJSONObject("function").optString("arguments", "{}");
                 send(ctx, "tool", "调用 " + labelOf(name));
-                String result = execute(ctx, name, new JSONObject(args));
+                // 模型偶尔会返回空串或截断的 arguments；这里不能直接 new，
+                // 否则整个复盘轮次被一个坏参数打断，用户只会听到“网络开小差”。
+                JSONObject toolArgs;
+                try {
+                    toolArgs = new JSONObject(
+                            args == null || args.trim().isEmpty() ? "{}" : args);
+                } catch (Exception pe) {
+                    Log.w(TAG, "bad tool args for " + name + ", fallback to {}");
+                    toolArgs = new JSONObject();
+                }
+                String result = execute(ctx, name, toolArgs);
                 Log.i(TAG, "tool " + name + " -> " + result);
                 if ("set_follow_up".equals(name)) followUpCalled = true;
                 if (!"set_follow_up".equals(name)) {
@@ -810,12 +1052,20 @@ public class Assistant {
             // set_follow_up 是终止工具：它决定下一轮是否开麦，不再让模型为它多跑一轮，
             // 否则模型会连续调用它，最后撞到 chatInner 的兜底「这个我暂时处理不了」。
             if (followUpCalled) {
-                Log.i(TAG, "followup terminal content=" + assistantContent);
-                if (!assistantContent.trim().isEmpty()) return assistantContent;
-                return "好。";
+                Log.i(TAG, "followup terminal chars="
+                        + (assistantContent == null ? 0 : assistantContent.length()));
+                // 模型只调了 set_follow_up 而正文为空时，不要再 TTS 一句无意义的"好。"
+                return assistantContent == null ? "" : assistantContent.trim();
             }
         }
         return "这个我暂时处理不了";
+    }
+
+    /** 本地快捷回复是否需要继续开麦：回答本身在提问或等确认时才继续。 */
+    private static boolean asksQuestion(String text) {
+        if (text == null) return false;
+        String t = text.trim();
+        return t.endsWith("？") || t.endsWith("?");
     }
 
     /** 用户明确说结束/不用了/再见时，本地兜底关闭 follow-up。 */
@@ -823,8 +1073,12 @@ public class Assistant {
         if (text == null) return false;
         String t = text.trim().replace(" ", "");
         if (t.contains("陪我聊") || t.contains("继续聊") || t.contains("再聊会")) return false;
-        return Pattern.compile("^(不用了|不用|结束|不聊了|再见|拜拜|晚安|睡了|够了|好了|谢谢)[。！!，,]*$")
-                .matcher(t).find();
+        // 不能只匹配整句：ASR 常常带语气词或标点，如「不用了谢谢」「好了好了」
+        String[] ends = {"不用了", "不聊了", "结束吧", "再见", "拜拜", "晚安", "睡了", "够了"};
+        for (int i = 0; i < ends.length; i++) {
+            if (t.contains(ends[i])) return true;
+        }
+        return t.equals("好了") || t.equals("谢谢") || t.equals("不用");
     }
 
     /** 粗略判断这句话是不是「要执行动作」，用于兜住模型只说不做。 */
@@ -856,7 +1110,7 @@ public class Assistant {
                 .put("messages", messages)
                 .put("tools", tools())
                 .put("tool_choice", "auto")
-                .put("max_tokens", 900)
+                .put("max_tokens", 1500)
                 .put("temperature", 0.6);
         return callBody(ctx, body);
     }
@@ -909,7 +1163,27 @@ public class Assistant {
         return false;
     }
 
+    /** 最近一次 LLM HTTP 状态码，0 表示还没拿到响应。 */
+    private static volatile int lastHttpCode = 0;
+
+    /**
+     * 5xx / 429 是服务端瞬时故障，重试一次通常能过；
+     * 4xx（密钥、额度、参数）和超时不重试，直接把错误抛给用户层。
+     */
     private static JSONObject callBody(Context ctx, JSONObject body) throws Exception {
+        JSONObject r = callBodyOnce(ctx, body);
+        if (r == null) {
+            int code = lastHttpCode;
+            if (code >= 500 || code == 429) {
+                Log.w(TAG, "llm retry after http " + code);
+                try { Thread.sleep(250); } catch (InterruptedException ignored) { }
+                r = callBodyOnce(ctx, body);
+            }
+        }
+        return r;
+    }
+
+    private static JSONObject callBodyOnce(Context ctx, JSONObject body) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(
                 dsUrl()).openConnection();
         c.setRequestMethod("POST");
@@ -923,8 +1197,10 @@ public class Assistant {
         os.close();
 
         int code = c.getResponseCode();
+        lastHttpCode = code;
         if (code != 200) {
-            Log.w(TAG, "deepseek http " + code);
+            // 带上服务端错误正文，401/402/429 时能直接看出是密钥、额度还是限流
+            Log.w(TAG, "deepseek http " + code + " " + errorBody(c));
             return null;
         }
         BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
@@ -942,7 +1218,35 @@ public class Assistant {
         return msg;
     }
 
+    /** 读错误响应正文（截断到 300 字），避免只看到一个状态码无法定位。 */
+    private static String errorBody(HttpURLConnection c) {
+        try {
+            java.io.InputStream es = c.getErrorStream();
+            if (es == null) return "";
+            BufferedReader er = new BufferedReader(new InputStreamReader(es, "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = er.readLine()) != null && sb.length() < 300) sb.append(line);
+            er.close();
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private static JSONArray tools() throws Exception {
+        JSONArray cached = TOOL_CACHE;
+        if (cached != null) return cached;
+        synchronized (TOOL_LOCK) {
+            cached = TOOL_CACHE;
+            if (cached != null) return cached;
+            cached = buildTools();
+            TOOL_CACHE = cached;
+            return cached;
+        }
+    }
+
+    private static JSONArray buildTools() throws Exception {
         JSONArray tools = new JSONArray();
 
         JSONObject searchParams = new JSONObject()
@@ -1085,8 +1389,10 @@ public class Assistant {
                         + "{\"type\":\"kv\",\"items\":[[\"湿度\",\"33%\"]]} | "
                         + "{\"type\":\"list\",\"items\":[{\"t\":\"今天\",\"d\":\"-10~6°\",\"r\":\"\"}]} | "
                         + "{\"type\":\"text\",\"text\":\"...\"} | "
+                        + "{\"type\":\"bars\",\"items\":[{\"label\":\"支出\",\"value\":65,\"text\":\"65%\"}]} | "
+                        + "{\"type\":\"chips\",\"items\":[\"标签一\",\"标签二\"]} | "
                         + "{\"type\":\"actions\",\"items\":[{\"label\":\"换一首\",\"action\":\"ask\",\"arg\":\"换一首歌\"}]}"
-                        + "]}");
+                        + "]}。bars 的 value 是 0-100 的数字；chips 是纯字符串数组；actions 的 action 用 ask 时 arg 是下一句要对用户说的话。");
                 org.json.JSONObject props = new org.json.JSONObject();
                 props.put("json", js);
                 p.put("properties", props);
@@ -1132,6 +1438,24 @@ public class Assistant {
                                 .put("enum", new JSONArray().put("back").put("home").put("recents"))))
                 .put("required", new JSONArray().put("action"));
         tools.put(fn("system_nav", "系统导航：返回上一级(back)、回到桌面(home)、最近任务(recents)。", navParams));
+
+        {
+            org.json.JSONObject p = new org.json.JSONObject();
+            try {
+                p.put("type", "object");
+                org.json.JSONObject action = new org.json.JSONObject();
+                action.put("type", "string");
+                action.put("enum", new org.json.JSONArray()
+                        .put("on").put("off").put("pause").put("status"));
+                org.json.JSONObject props = new org.json.JSONObject();
+                props.put("action", action);
+                p.put("properties", props);
+                p.put("required", new org.json.JSONArray().put("action"));
+            } catch (Exception ignored) { }
+            tools.put(fn("set_motion_wake",
+                    "控制画面唤醒：有人走近自动点亮屏幕。action=on 开启、off 彻底关闭、pause 临时暂停、status 查询当前状态。",
+                    p));
+        }
 
         JSONObject followParams = new JSONObject()
                 .put("type", "object")
@@ -1200,6 +1524,7 @@ public class Assistant {
             if ("ledger_add".equals(name)) return ledgerAdd(args);
             if ("ledger_summary".equals(name)) return ledgerSummary();
             if ("set_power_schedule".equals(name)) return setPowerSchedule(args);
+            if ("set_motion_wake".equals(name)) return setMotionWake(args);
             if ("show_card".equals(name)) return showCard(args);
             if ("sleep_timer".equals(name)) return sleepTimer(args.optInt("minutes", 30));
             if ("get_suggestions".equals(name)) {
@@ -1348,6 +1673,45 @@ public class Assistant {
         if (o == null || n == null) return "时间格式不对，用 HH:MM，比如 23:00";
         PowerSchedule.save(appContext, o[0], o[1], n[0], n[1], true);
         return PowerSchedule.describe(appContext);
+    }
+
+    /** 画面唤醒：开/关/暂停/查询，走 CamWake 导出的 ControlReceiver。 */
+    private static String setMotionWake(org.json.JSONObject args) {
+        String action = args.optString("action", "status").trim().toLowerCase();
+        if ("status".equals(action)) {
+            CamWakeReceiver.query(appContext);
+            return CamWakeReceiver.statusText();
+        }
+        String sdkAction;
+        boolean turnOn = "on".equals(action) || "resume".equals(action);
+        if ("on".equals(action) || "resume".equals(action)) {
+            sdkAction = "com.local.camwake.SET_ENABLED";
+        } else if ("off".equals(action)) {
+            sdkAction = "com.local.camwake.SET_ENABLED";
+        } else if ("pause".equals(action)) {
+            sdkAction = "com.local.camwake.PAUSE";
+        } else {
+            return "不支持的操作，请用 on/off/pause/status";
+        }
+        // on/off 同步落意图状态，让控制中心开关与语音口令保持一致
+        if ("on".equals(action) || "off".equals(action)) {
+            Settings.setBool(appContext, Settings.KEY_MOTION_WAKE, "on".equals(action));
+            ShellStateNotifier.sendIfChanged(appContext);
+        }
+        Intent i = new Intent(sdkAction);
+        i.setPackage("com.local.camwake");
+        if ("com.local.camwake.SET_ENABLED".equals(sdkAction)) {
+            i.putExtra("enabled", turnOn);
+        }
+        try {
+            appContext.sendBroadcast(i);
+            CamWakeReceiver.query(appContext);
+            if ("on".equals(action)) return "画面唤醒已开启，熄屏后检测画面变化自动亮屏";
+            if ("off".equals(action)) return "画面唤醒已关闭";
+            return "画面唤醒已暂停";
+        } catch (Throwable t) {
+            return "画面唤醒控制失败：" + t.getMessage();
+        }
     }
 
     private static int[] parseHm(String raw) {
@@ -1668,7 +2032,7 @@ public class Assistant {
         Log.i(TAG, "playSong skill(" + path + ") -> " + r);
         JSONObject res = parseJson(r);
         String title = res == null ? "" : res.optString("title", "");
-        boolean playing = waitPlaying(title, 6000);
+        boolean playing = waitPlaying(title, 4000);
         if (!playing) {
             Log.w(TAG, "playSong not playing, fallback to foreground launch");
             try {
@@ -1680,7 +2044,8 @@ public class Assistant {
             } catch (Exception e) {
                 Log.w(TAG, "fallback launch failed", e);
             }
-            playing = waitPlaying(title, 8000);
+            // 兜底拉起已经是最后一招，再等 5 秒就够；原来 8+6 秒会把整轮对话拖成“卡住”
+            playing = waitPlaying(title, 5000);
         }
         JSONObject out = new JSONObject();
         try {
@@ -1903,11 +2268,5 @@ public class Assistant {
         } catch (Exception e) {
             return "{\"ok\":false,\"error\":\"" + e.getMessage() + "\"}";
         }
-    }
-
-    private static void dispatchKey(AudioManager am, int code) {
-        long now = android.os.SystemClock.uptimeMillis();
-        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0));
-        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0));
     }
 }

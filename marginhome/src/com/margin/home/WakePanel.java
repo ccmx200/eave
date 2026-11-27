@@ -73,7 +73,7 @@ public class WakePanel extends FrameLayout {
         super(c);
         this.ctx = c;
         setClickable(true);
-        setBackgroundColor(0xF2F7F6F2);
+        setBackgroundColor(Colors.surface());
 
         AuroraView aurora = new AuroraView(c);
         aurora.setAlpha(0.55f);
@@ -132,7 +132,7 @@ public class WakePanel extends FrameLayout {
         name.setTextSize(21);
         name.setTypeface(Fonts.serif(c), android.graphics.Typeface.ITALIC);
         name.setLetterSpacing(0.1f);
-        name.setTextColor(0xFF17181A);
+        name.setTextColor(Colors.primary());
         LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         nameLp.leftMargin = dp(10);
@@ -152,7 +152,7 @@ public class WakePanel extends FrameLayout {
         bubble = new LinearLayout(c);
         bubble.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xEBFFFFFF);
+        bg.setColor(Colors.card());
         bg.setCornerRadius(dp(30));
         bubble.setBackground(bg);
         bubble.setElevation(dp(10));
@@ -165,13 +165,13 @@ public class WakePanel extends FrameLayout {
 
         userLine = new TextView(c);
         userLine.setTextSize(14);
-        userLine.setTextColor(0xFF8E9096);
+        userLine.setTextColor(Colors.faint());
         userLine.setVisibility(GONE);
         bubble.addView(userLine);
 
         chat = new TextView(c);
         chat.setTextSize(22);
-        chat.setTextColor(0xFF17181A);
+        chat.setTextColor(Colors.primary());
         chat.setLineSpacing(dp(6), 1f);
         // 长回答最多 8 行，超出省略（语音照样整段念完）
         chat.setMaxLines(8);
@@ -251,11 +251,33 @@ public class WakePanel extends FrameLayout {
     }
 
     public void dismiss(final Runnable onDone) {
-        handler.removeCallbacks(typeTick);
-        if (markPulse != null) markPulse.cancel();
+        stopAnimations();
         mascot.animate().alpha(0f).scaleX(0.94f).scaleY(0.94f).setDuration(200).start();
         bubble.animate().alpha(0f).translationY(dp(14)).setDuration(160).start();
         animate().alpha(0f).setDuration(220).withEndAction(onDone).start();
+    }
+
+    /**
+     * 停掉所有持续动画和延时任务。吉祥物的呼吸/摇摆/浮动都是 INFINITE，
+     * 面板移除后如果不取消，Choreographer 会一直空转（也是发热来源之一）。
+     */
+    private void stopAnimations() {
+        handler.removeCallbacksAndMessages(null);
+        cancelAnimator(markPulse);
+        cancelAnimator(breathX);
+        cancelAnimator(breathY);
+        cancelAnimator(tilt);
+        cancelAnimator(bob);
+    }
+
+    private static void cancelAnimator(android.animation.Animator a) {
+        if (a == null) return;
+        try { a.cancel(); } catch (Throwable ignored) { }
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        stopAnimations();
+        super.onDetachedFromWindow();
     }
 
     // ---------------- 状态 ----------------
@@ -454,11 +476,11 @@ public class WakePanel extends FrameLayout {
         final TextView t = new TextView(ctx);
         t.setText(label.trim());
         t.setTextSize(12);
-        t.setTextColor(0xFF6B6E75);
+        t.setTextColor(Colors.secondary());
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(14));
-        bg.setColor(0xCCFFFFFF);
-        bg.setStroke(dp(1), 0x14000000);
+        bg.setColor(Colors.chip());
+        bg.setStroke(dp(1), Colors.divider());
         t.setBackground(bg);
         t.setPadding(dp(12), dp(6), dp(12), dp(6));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(

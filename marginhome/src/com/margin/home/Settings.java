@@ -38,8 +38,26 @@ public final class Settings {
     public static final String KEY_HOME_BG_INTENSITY = "home.bg.intensity";
     /** 连续对话：回答结束后自动开 follow-up，窗口内不用再说唤醒词。 */
     public static final String KEY_VOICE_CONTINUOUS = "voice.continuous";
-    /** 夜航：22:00–07:00 自动切星空 + 夜间前景色。 */
+    /** 播报打断：TTS 播报期间再次说唤醒词可中止当前回答，重新聆听。 */
+    public static final String KEY_VOICE_BARGE_IN = "voice.bargein";
+    /** 对话落盘：把每轮原话写入本地 events.log，用于偏好学习；可关闭。 */
+    public static final String KEY_VOICE_EVENT_LOG = "voice.eventlog";
+    /** 端上合成：用系统 TTS 播报，省掉云端合成往返；关掉则整体走豆包 TTS。 */
+    public static final String KEY_TTS_LOCAL = "voice.tts.local";
+    /** 端上识别：sherpa-onnx 离线中文模型；关掉才回退豆包云端 ASR。 */
+    public static final String KEY_ASR_LOCAL = "voice.asr.local";
+    /** 夜航开关（兼容旧配置）：旧版只有自动开/关。 */
     public static final String KEY_HOME_NIGHT_AUTO = "home.night.auto";
+    /** 夜航模式：auto（跟随时段）/ day（强制日间）/ night（强制夜间）。 */
+    public static final String KEY_HOME_NIGHT_MODE = "home.night.mode";
+    public static final String DEFAULT_HOME_NIGHT_MODE = "auto";
+    /** 夜航时段，背景与夜间音量共用同一组时间。 */
+    public static final String KEY_HOME_NIGHT_START = "home.night.start";
+    public static final String KEY_HOME_NIGHT_END = "home.night.end";
+    public static final String DEFAULT_HOME_NIGHT_START = "22:00";
+    public static final String DEFAULT_HOME_NIGHT_END = "07:00";
+    /** 画面唤醒总开关（意图状态，实际转发给 com.local.camwake 执行）。 */
+    public static final String KEY_MOTION_WAKE = "motion.wake";
 
     private Settings() { }
 
@@ -103,7 +121,15 @@ public final class Settings {
         m.put(KEY_HOME_BG_MODE, "主页背景");
         m.put(KEY_HOME_BG_INTENSITY, "背景强度");
         m.put(KEY_VOICE_CONTINUOUS, "连续对话");
-        m.put(KEY_HOME_NIGHT_AUTO, "夜航自动");
+        m.put(KEY_VOICE_BARGE_IN, "播报可打断");
+        m.put(KEY_VOICE_EVENT_LOG, "记录对话用于偏好学习");
+        m.put(KEY_TTS_LOCAL, "端上合成（系统 TTS，关掉回退云端）");
+        m.put(KEY_ASR_LOCAL, "端上识别（离线中文模型，关掉回退云端）");
+        m.put(KEY_HOME_NIGHT_AUTO, "夜航自动（兼容旧配置，优先用 home.night.mode）");
+        m.put(KEY_HOME_NIGHT_MODE, "夜航模式 auto/day/night");
+        m.put(KEY_HOME_NIGHT_START, "夜航开始时间");
+        m.put(KEY_HOME_NIGHT_END, "夜航结束时间");
+        m.put(KEY_MOTION_WAKE, "画面唤醒");
         return m;
     }
 }
