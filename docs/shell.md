@@ -20,6 +20,7 @@ shell/out/margin-shell.apk
   - 音乐播放/暂停/上一首/下一首
   - 亮度
   - 音量
+  - 夜航三态切换：自动 / 日间 / 夜间
   - 快捷设置
   - 助手入口
 
@@ -37,6 +38,9 @@ shell/out/margin-shell.apk
 | `Assistant.start()` | `Bridge.startAssistant()` |
 | `MainActivity.class` | `Bridge.openHome()` |
 
+夜间模式不再由 Shell 自己算时间或读本地 prefs。`ShellState` 接收桌面快照，
+`ControlCenter.applyTheme()` 用同一套语义色重绘面板，实现日间/夜间无缝切换。
+
 ## 独立进程
 
 - 所有悬浮窗、手势、控制中心都在 Shell 进程
@@ -51,9 +55,23 @@ shell/out/margin-shell.apk
 SET_NIGHT_VOL
 SET_AUTO_QUEUE
 SET_DIM
+SET_NIGHT_MODE
+QUERY_STATE
 START_ASSISTANT
 OPEN_HOME
 ```
+
+桌面向 Shell 发送：
+
+```text
+com.margin.home.NIGHT_STATE_CHANGED
+  night, mode, bg, start, end
+  nightvol, autoqueue, dim, accent
+```
+
+Shell 启动时会主动发 `QUERY_STATE`，桌面立即回一帧状态快照；状态变化时才广播，
+避免主页 tick 惊动 Shell 进程。`night` 表示桌面**最终呈现**的明暗，而不是模式字段本身，
+所以桌面手选星空/红流时 Shell 也会跟着进入深色。
 
 ## 构建
 
@@ -61,6 +79,38 @@ OPEN_HOME
 bash build_shell.sh
 adb install -r shell/out/margin-shell.apk
 ```
+
+### 夜间联动验证
+
+```bash
+# 强制夜间（桌面与 Shell 应同时变深）
+adb shell am broadcast -a com.margin.shell.SET_NIGHT_MODE \
+  --es mode night -p com.margin.home
+
+# 强制日间
+adb shell am broadcast -a com.margin.shell.SET_NIGHT_MODE \
+  --es mode day -p com.margin.home
+
+# Shell 重新拉取桌面状态
+adb shell am broadcast -a com.margin.shell.QUERY_STATE -p com.margin.home
+
+# 顶部下拉打开控制中心
+adb shell input swipe 640 5 645 120 350
+```
+
+### 已验证场景（XD_SDD08_2106 / Android 8.1 / 1280x800）
+
+| 场景 | 结果 |
+|---|---|
+| 强制 night | 桌面星空深色，控制中心面板/媒体卡/文字同步深色，胶囊显示「夜航 · 夜间」 |
+| 强制 day | 桌面浅色，控制中心同步浅色，胶囊显示「夜航 · 日间」 |
+| auto 且处于时段内（23:36） | 判为夜间，桌面与控制中心均为深色 |
+| 面板打开期间切换模式 | `applyTheme()` 实时重绘，无需重建 View，无闪烁 |
+| 点击胶囊 | 自动 → 日间，命令经桌面回传后两端同步 |
+| `QUERY_STATE` | Shell 能重新拉取到桌面当前快照 |
+
+注意：验证时若 Shell 的授权页在前台，下拉手势命中授权页而非桌面，会看到「模式没变」的假象；
+先按返回键或 `am start com.margin.home/.MainActivity` 回到桌面再操作。
 
 ## 注意
 

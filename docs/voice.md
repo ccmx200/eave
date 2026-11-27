@@ -7,11 +7,14 @@ KWS 唤醒
 → 暂停音乐
 → 提示音
 → 录音 + VAD
-→ 豆包 ASR
+→ 本地 sherpa-onnx ASR（默认，离线）/ 豆包 ASR（可选）
 → DeepSeek + 工具调用
-→ 豆包 TTS
+→ 端上 TTS（默认）/ 豆包 TTS（可选）
 → 连续对话 / 恢复 KWS
 ```
+
+除唤醒后的语义理解（DeepSeek）外，识别与播报都可在设备上闭环完成：
+`voice.asr.local` / `voice.tts.local` 两个开关都开时，一轮对话里没有任何音频离开设备。
 
 ---
 
@@ -47,13 +50,62 @@ KWS 唤醒
 - 环境噪音下不误触发
 - 说完很快结束，不长时间挂麦
 
+### 麦克风让渡
+
+唤醒后不能直接开录：常驻 KWS 的一次 `read` 是 200ms，固定 `sleep(150)`
+经常还没让出 `AudioRecord`，结果就是首字被吞、甚至直接判「没听清」。
+
+现在 `WakeService` 用 `micReleased` 标志显式握手：
+
+```text
+Assistant.start() → suspended = true
+WakeService 释放 AudioRecord → micReleased = true
+Assistant 轮询到 true（上限 800ms）→ 才开始 record()
+```
+
+KWS 线程重新开麦前还会再确认一次 `suspended`，避免上一轮收尾和下一轮唤醒
+挨得太近时两边抢设备。
+
 ---
 
 ## ASR / TTS
 
-- ASR：豆包 SeedASR（WebSocket）
-- TTS：豆包 SeedTTS（按句流式合成）
+- ASR（默认）：端上 `sherpa-onnx` 流式 Zipformer 中文模型，离线
+- ASR（可选）：豆包 SeedASR（WebSocket）
+- TTS（默认）：系统端上合成，先本地后云端回退
+- TTS（可选）：豆包 SeedTTS（按句流式合成）
 - 长回答 TTS 会持续很久，本地等待必须等真正的播放结束
+
+### 端上识别（`LocalAsr`）
+
+| 项 | 值 |
+|---|---|
+| 模型 | `assets/asr/{encoder,decoder,joiner}.int8.onnx` + `tokens.txt`（约 25MB） |
+| 语言 | 中文，16kHz 单声道 |
+| 模型类型 | 由 encoder 元数据自动判定（模型写的是 `zipformer`，别写死 `zipformer2`） |
+| 解码 | `greedy_search`，2 线程 |
+| 端点 | 关闭：句尾由 Assistant 的 VAD（静音 700ms）判定，两边都判会互相截断 |
+| 开关 | `voice.asr.local`（默认开），配置页「语音识别」 |
+| 预热 | `WakeService.onCreate` / `Assistant.start` 后台加载，失败 60s 后可重试 |
+
+录音期间只做 `acceptWaveform` 特征提取，不做 `decode`——200ms 的录音节奏不能被
+解码拖慢；录完 `finish()` 再一次性把积压特征跑完，再补 `inputFinished`。
+本地模式不建任何网络连接，也不在失败时偷偷改走云端，避免「以为离线其实在联网」；
+要回退需显式关掉开关。
+
+### ASR 错误分类
+
+| 返回 | 含义 | 用户提示 |
+|---|---|---|
+| 文本 | 识别成功 | — |
+| `ERR:io:` | 连不上 / TLS 握手失败 | 网络没连上，等会儿再试 |
+| `ERR:timeout` | 连接后读超时、或对端直接断开 | 网络没连上，等会儿再试 |
+| `ERR:srv:` | 服务端 ready 阶段返回业务错误码 | 语音服务出错了，等会儿再试 |
+| `ERR:local:` | 本地模型缺失 / 加载失败 / 解码超时 | 本地语音模型没准备好，稍后再试 |
+| 空 | 确实没听到人声 | 我没听清，再说一遍好吗 |
+
+`ERR:io:` 会自动重试一次（连接失败通常几百毫秒就返回）；超时不重试，
+避免让用户白等。`ERR:local:` 不重试也不切云端——重试一次仍失败只会多等一轮。
 
 ### TTS 等待
 
@@ -65,7 +117,13 @@ CloudTts.isBusy() == false
 CloudTts.isSpeaking() == false
 ```
 
+两个方法都会把端上合成（`LocalTts`）算进去，所以开关切到端上合成时，
+等待语义不变，调用方不用改。
+
 硬上限 5 分钟。等待期间持续刷新活动时间，避免 120 秒看门狗误判。
+
+音频焦点被来电/导航短暂抢走时暂停播放，焦点回来后继续；永久丢失则直接停播。
+合成失败会关闭文件句柄并记录服务端错误正文，不会因为句柄泄漏拖垮后续请求。
 
 ---
 
@@ -84,6 +142,8 @@ CloudTts.isSpeaking() == false
 | 连续对话 | `set_follow_up` |
 
 模型只说不做时，本地会做一次动作兜底；暂停/切歌等短指令还有本地快速路径。
+本地快速路径的 `set_follow_up` 也在本地判定（回答里带问号才继续开麦），
+不会为这类回复多发一次 DeepSeek 决策请求。模型只调 `set_follow_up` 而正文为空时不再播报"好。"。
 
 ---
 
@@ -135,15 +195,71 @@ WakePanel 会显示：
 
 ---
 
+## 播报打断（barge-in）
+
+TTS 播报期间可以**直接再说一次唤醒词**打断当前回答，助手会立即停播、
+中止本轮并重新开麦，无需等长回答播完。
+
+实现要点：
+
+- 常驻 KWS 在助手工作期间挂起并释放麦克风；播报开始 300ms 后，
+  `WakeService` 短暂启用第二路 KWS 独占麦克风做插话检测。
+- 命中唤醒词后调用 `Assistant.onBargeIn()`，停 TTS → 本轮收尾 → 重新聆听。
+- 这条路径**不经过** MainActivity 的 700ms 物理唤醒去重，所以打断不会被吞。
+- 回答正文里包含唤醒词（小布 / 小度）时，本次播报不启用检测，避免 TTS 自触发。
+- 每轮 say() 退出时会停掉检测并释放麦克风，保证下一轮录音正常开麦。
+- 设置项 `voice.bargein`（配置页"播报可打断"），默认开启。
+- 插话检测用的 KWS 模型在服务生命周期内**只加载一次**（12MB），换唤醒词或
+  服务销毁时才释放；否则每轮播报都要重新读一遍模型，CPU/IO 会出现尖峰。
+
+并发保护：
+
+- `busy / interrupted / restartAfter / resumeAfter` 的复合翻转在 `stateLock` 内完成。
+- 每个会话带 `roundId` token：旧轮收尾、异步暂停音乐线程都不能改新一轮的状态。
+- 收尾期间进来的新唤醒会置 `restartAfter=true`，由本轮 finish 原子消费后重启一轮。
+
+---
+
 ## 失败处理
 
 | 情况 | 行为 |
 |---|---|
-| ASR 为空 | 提示没听清，结束或重试 |
-| 网络失败 | 返回错误提示，恢复 KWS |
+| ASR 为空 | 提示没听清，结束本轮 |
+| ASR `ERR:io` / `ERR:timeout` | 提示"网络没连上，等会儿再试"，恢复 KWS |
+| ASR `ERR:srv` | 提示"语音服务出错了，等会儿再试"，恢复 KWS |
+| LLM 请求失败或返回空 | 提示"网络好像开小差了，等会儿再试"，恢复 KWS |
+| LLM 返回 5xx / 429 | 自动重试一次，仍失败再提示 |
+| 工具 `arguments` 非法 | 按空对象执行并记日志，不再中断整轮 |
 | TTS 失败 | 文字照常显示，不阻塞下一轮 |
 | 模型连续调用工具 | 工具循环上限，返回兜底 |
 | 长时间无活动 | 看门狗强制收尾 |
+
+### 耗时观测
+
+每轮会输出一条分阶段日志，定位"慢在哪一段"：
+
+```text
+Assistant: TIMING turn=0 record=...ms
+Assistant: TIMING turn=0 asr=...ms
+Assistant: TIMING turn=0 llm=...ms
+Assistant: TIMING turn=0 tts=...ms total=...ms
+Assistant: TIMING turn=0 followupWait=...ms   # 仅模型漏调 set_follow_up 时出现
+```
+
+`tts=` 包含 TTS 合成、播放与文字最短展示时间。
+
+`followupWait` 是 TTS 播完后**额外等待**决策结果的时间：决策请求已经和播报并行发出，
+正常情况下接近 0；如果这个值很大，说明决策请求比整段播报还慢，应检查网络或模型响应。
+决策超过 4 秒仍未返回时会保守收尾，不再继续开麦。
+
+唤醒率与工具成功率尚未埋点，见 [路线图](roadmap.md)。
+
+### 日志与隐私
+
+- ASR/LLM 正文不再写入 logcat，只记长度、耗时和错误码。
+- 每轮原话会写入应用私有目录的 `events.log`，用于偏好蒸馏；
+  可在设置里关闭（`voice.eventlog`，配置页"记录对话用于偏好学习"）。
+- 工具执行结果仍保留在 logcat，便于排查失败原因。
 
 ---
 

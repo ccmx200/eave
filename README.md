@@ -24,7 +24,7 @@ Android 8.1 · MT8167s · arm32 · 1280×800 · 已 root
 | 模块 | 说明 |
 |---|---|
 | **檐下桌面** | 自绘时钟、天气卡、足迹热力图、Quick 栏、播放条、夜间星空背景 |
-| **小布助手** | 本地 KWS 唤醒 → 云端 ASR → DeepSeek 对话 / 工具调用 → TTS |
+| **小布助手** | 本地 KWS 唤醒 → 端上离线 ASR → DeepSeek 对话 / 工具调用 → 端上 TTS（两者均可切回云端） |
 | **连续对话** | DeepSeek 通过 `set_follow_up` 工具决定是否继续开麦；本地只保留开关和安全上限 |
 | **檐下 Shell** | 替换系统栏/控制中心，支持音乐、亮度、音量、设置等快捷控制 |
 | **MD3Music 接口** | 通过 ContentProvider + MethodChannel，把外部点歌/控制接到本地音乐 App |
@@ -110,6 +110,7 @@ setupMarginControl()  (Dart)
 | 卡片/空间 | `show_card` `open_space` `get_suggestions` |
 | 记账/睡前 | `ledger_*` `sleep_timer` |
 | 连续对话 | `set_follow_up` |
+| 画面唤醒 | `set_motion_wake`（开/关/暂停/查询小度的画面唤醒） |
 
 ### Shell
 
@@ -117,7 +118,7 @@ setupMarginControl()  (Dart)
 - 音乐播放/暂停/上下首
 - 亮度、音量滑杆
 - 快捷设置入口
-- 与桌面共享播放状态
+- 与桌面共享播放状态和夜间主题（自动 / 日间 / 夜间）
 
 ---
 
@@ -185,7 +186,7 @@ adb shell cmd notification allow_listener \
 
 | 服务 | 需要填写 |
 |---|---|
-| 豆包 | Api Key、TTS 音色、ASR 资源 ID |
+| 豆包 | Api Key、TTS 音色、ASR 资源 ID（仅云端识别/合成时需要） |
 | DeepSeek | API Key、Base URL |
 | 和风天气 | API Key、Host（留空用 Open-Meteo） |
 

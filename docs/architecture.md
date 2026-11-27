@@ -7,6 +7,7 @@
 | `com.margin.home` | 桌面软件 / 檐下 | 桌面、语音助手、设置页、控制服务 |
 | `com.margin.shell` | 檐下 Shell | 独立进程的控制中心和边缘手势 |
 | `com.md3music.md3music.tv` | 檐下音乐 | 本地 fork 的 MD3Music，提供 ContentProvider 接口 |
+| `com.local.camwake` | 画面唤醒 | 独立系统应用；通过显式广播与桌面联动，不共享签名 |
 
 三个 APK 相互独立，但通过广播、ContentProvider 和共享设置联动。
 
@@ -96,7 +97,8 @@ listening → waiting → thinking → speaking → followup
 - 默认暂停，`onResume` 恢复
 - WakePanel、SpacePanel、二维码、控制中心打开时暂停
 - 窗口不可见/待机变暗时暂停
-- 夜间 22:00–07:00 自动切深色背景
+- 夜航三态（自动/日间/夜间）与共享时段（默认 22:00–07:00）
+- 夜间状态统一由 `NightMode` 计算，`ShellStateNotifier` 推送给 Shell
 
 详见 [性能](performance.md)。
 
@@ -125,7 +127,9 @@ listening → waiting → thinking → speaking → followup
 - 左/右边缘手势
 - 控制中心
 - 音乐控制、亮度、音量
-- 与桌面通过 `ShellBridgeReceiver` 广播联动
+- 夜航三态切换（顶部胶囊），主题用 `ShellState` 语义色重绘
+- Shell 只发命令，不写本地影子设置；桌面是唯一状态源
+- 与桌面通过 `ShellBridgeReceiver` / `ShellStateNotifier` 双向广播联动
 
 详见 [Shell](shell.md)。
 

@@ -41,6 +41,17 @@ out/margin-home.apk
 aapt package → javac → dx → 合并 dex/jniLibs → zipalign → apksigner
 ```
 
+KWS 模型与词表用 `-0 onnx -0 txt` 打包为 `STORED`（sherpa-onnx 要从 assets 直接读），
+构建脚本会在打包阶段校验 `assets/kws/*.onnx` 与 `tokens.txt` 未被压缩，失败直接中止。
+产物可用下面命令复核：
+
+```bash
+unzip -v out/margin-home.apk | grep "assets/kws/encoder.onnx"   # 应为 Stored
+```
+
+`WakeService` 声明为 `exported="false"`；`TEST_WAKE/TEST_FLOAT/TEST_FILE/TEST_ASR/TEST_CHAT/TEST_DISTILL`
+等调试入口只在 `FLAG_DEBUGGABLE` 构建中开放，正式包不可外部调用。
+
 ## 构建 Shell
 
 ```bash
