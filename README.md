@@ -29,7 +29,7 @@ Android 8.1 · MT8167s · arm32 · 1280×800 · 已 root
 | **檐下 Shell** | 替换系统栏/控制中心，支持音乐、亮度、音量、设置等快捷控制 |
 | **MD3Music 接口** | 通过 ContentProvider + MethodChannel，把外部点歌/控制接到本地音乐 App |
 
-> MD3Music 本体不在本仓库内。接入方法见 [MD3 接口改造](MD3-INTEGRATION.md)。
+> MD3Music 本体不在本仓库内。接入方法见 [MD3 接口改造](docs/md3-integration.md)。
 
 ---
 
@@ -305,7 +305,7 @@ adb shell content query \
 
 完整代码、冷启动握手、NowPlaying 接口和 JSON 契约见：
 
-**[MD3-INTEGRATION.md](MD3-INTEGRATION.md)**
+**[MD3 接入](docs/md3-integration.md)**
 
 ---
 
@@ -316,19 +316,38 @@ adb shell content query \
 ├── build_apk.sh
 ├── build_shell.sh
 ├── marginhome/              # 桌面 + 助手
-│   ├── ARCHITECTURE.md
 │   ├── assets/
 │   ├── jniLibs/
 │   ├── prebuilt/
 │   ├── res/
 │   └── src/
 ├── shell/                   # 檐下 Shell
-├── docs/                    # README 预览图
-├── MD3-INTEGRATION.md
-├── NEXT-ITERATION-PLAN.md
-├── PERFORMANCE-AUDIT.md
-└── SHELL-B1.md
+├── docs/                    # 正式文档
+│   ├── README.md
+│   ├── architecture.md
+│   ├── build.md
+│   ├── configuration.md
+│   ├── voice.md
+│   ├── performance.md
+│   ├── shell.md
+│   ├── md3-integration.md
+│   └── roadmap.md
+└── magisk/
 ```
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [文档索引](docs/README.md) | 全部文档入口 |
+| [架构](docs/architecture.md) | 应用划分、语音链路、桌面运行时 |
+| [构建](docs/build.md) | 依赖、构建、安装、初始化、排错 |
+| [配置](docs/configuration.md) | API Key、扫码配置页、设置项 |
+| [语音](docs/voice.md) | KWS、VAD、ASR/TTS、连续对话 |
+| [性能](docs/performance.md) | CPU/帧耗时、优化项、生命周期 |
+| [Shell](docs/shell.md) | 控制中心、手势、Bridge |
+| [MD3 接入](docs/md3-integration.md) | MD3Music 接口改造 |
+| [路线图](docs/roadmap.md) | 当前状态、已知限制、下一步 |
 
 ---
 
