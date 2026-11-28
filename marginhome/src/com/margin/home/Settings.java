@@ -46,6 +46,9 @@ public final class Settings {
     public static final String KEY_TTS_LOCAL = "voice.tts.local";
     /** 端上识别：sherpa-onnx 离线中文模型；关掉才回退豆包云端 ASR。 */
     public static final String KEY_ASR_LOCAL = "voice.asr.local";
+    /** 默认组合：端上识别 + 云端合成（识别离线省钱，播报保留小布音色）。 */
+    public static final boolean DEFAULT_ASR_LOCAL = true;
+    public static final boolean DEFAULT_TTS_LOCAL = false;
     /** 夜航开关（兼容旧配置）：旧版只有自动开/关。 */
     public static final String KEY_HOME_NIGHT_AUTO = "home.night.auto";
     /** 夜航模式：auto（跟随时段）/ day（强制日间）/ night（强制夜间）。 */

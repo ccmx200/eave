@@ -13,8 +13,17 @@ KWS 唤醒
 → 连续对话 / 恢复 KWS
 ```
 
-除唤醒后的语义理解（DeepSeek）外，识别与播报都可在设备上闭环完成：
-`voice.asr.local` / `voice.tts.local` 两个开关都开时，一轮对话里没有任何音频离开设备。
+识别与播报各有一个开关（`voice.asr.local` / `voice.tts.local`），两两组合成 4 种模式，
+配置页「语音引擎」单选：
+
+| 模式 | 识别 | 合成 | 说明 |
+|---|---|---|---|
+| `lc` | 端上 | 云端 | **默认**：听得懂不依赖网络，音色保留小布 |
+| `ll` | 端上 | 端上 | 全离线，一轮对话里没有任何音频离开设备 |
+| `cl` | 云端 | 端上 | 识别更准，需要联网 |
+| `cc` | 云端 | 云端 | 全云端，断网不可用 |
+
+保存后下一句话生效，不用重启：两个开关都是每轮实时读的。
 
 ---
 
@@ -72,8 +81,8 @@ KWS 线程重新开麦前还会再确认一次 `suspended`，避免上一轮收�
 
 - ASR（默认）：端上 `sherpa-onnx` 流式 Zipformer 中文模型，离线
 - ASR（可选）：豆包 SeedASR（WebSocket）
-- TTS（默认）：系统端上合成，先本地后云端回退
-- TTS（可选）：豆包 SeedTTS（按句流式合成）
+- TTS（默认）：豆包 SeedTTS（按句流式合成），音色接近小布
+- TTS（可选）：系统端上合成，先本地后云端回退
 - 长回答 TTS 会持续很久，本地等待必须等真正的播放结束
 
 ### 端上识别（`LocalAsr`）
@@ -85,7 +94,7 @@ KWS 线程重新开麦前还会再确认一次 `suspended`，避免上一轮收�
 | 模型类型 | 由 encoder 元数据自动判定（模型写的是 `zipformer`，别写死 `zipformer2`） |
 | 解码 | `greedy_search`，2 线程 |
 | 端点 | 关闭：句尾由 Assistant 的 VAD（静音 700ms）判定，两边都判会互相截断 |
-| 开关 | `voice.asr.local`（默认开），配置页「语音识别」 |
+| 开关 | `voice.asr.local`（默认开），配置页「语音引擎」 |
 | 预热 | `WakeService.onCreate` / `Assistant.start` 后台加载，失败 60s 后可重试 |
 
 录音期间只做 `acceptWaveform` 特征提取，不做 `decode`——200ms 的录音节奏不能被

@@ -49,7 +49,7 @@ public final class LocalAsr {
 
     /** 开关：默认整条识别链路走本地，只有显式关闭才用云端。 */
     public static boolean enabled(Context ctx) {
-        return Settings.getBool(ctx, Settings.KEY_ASR_LOCAL, true);
+        return Settings.getBool(ctx, Settings.KEY_ASR_LOCAL, Settings.DEFAULT_ASR_LOCAL);
     }
 
     public static boolean available() {
@@ -98,6 +98,21 @@ public final class LocalAsr {
                 }
             }
         }, "local-asr-load").start();
+    }
+
+    /**
+     * 切回云端识别时释放模型（约 25MB 常驻），别让它白占内存。
+     * 下次切回本地由 warmup/ensure 自动重载。
+     */
+    public static void releaseIfDisabled(Context ctx) {
+        if (ctx != null && enabled(ctx)) return;
+        synchronized (INIT_LOCK) {
+            OnlineRecognizer r = recognizer;
+            recognizer = null;
+            if (r == null) return;
+            try { r.release(); } catch (Throwable ignored) { }
+            Log.i(TAG, "local asr released (switched to cloud)");
+        }
     }
 
     private static OnlineRecognizer ensure(Context ctx) throws Exception {

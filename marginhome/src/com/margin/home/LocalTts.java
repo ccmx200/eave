@@ -49,7 +49,7 @@ public final class LocalTts {
         Context c = ctx.getApplicationContext();
         if (c != null) appCtx = c;
         if (unusable) return false;
-        return Settings.getBool(ctx, Settings.KEY_TTS_LOCAL, true);
+        return Settings.getBool(ctx, Settings.KEY_TTS_LOCAL, Settings.DEFAULT_TTS_LOCAL);
     }
 
     /** 已经能直接播报。 */
@@ -103,7 +103,7 @@ public final class LocalTts {
                 ? ctx.getApplicationContext() : ctx;
         appCtx = app;
         if (ready || unusable || warming) return;
-        if (!Settings.getBool(app, Settings.KEY_TTS_LOCAL, true)) return;
+        if (!Settings.getBool(app, Settings.KEY_TTS_LOCAL, Settings.DEFAULT_TTS_LOCAL)) return;
         synchronized (lock) {
             if (ready || unusable || warming) return;
             warming = true;

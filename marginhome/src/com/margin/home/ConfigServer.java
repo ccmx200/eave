@@ -279,18 +279,34 @@ public class ConfigServer {
             } else if (route.equals("/save_voice")) {
                 String q = query(path);
                 boolean continuous = "1".equals(param(q, "continuous"));
-                boolean asrLocal = !"0".equals(param(q, "asrlocal"));
-                boolean ttsLocal = !"0".equals(param(q, "ttslocal"));
+                // engine 两位字符：识别(local|cloud) + 合成(local|cloud)，如 lc = 端上识别 + 云端合成
+                String engine = param(q, "engine").trim();
+                boolean asrLocal;
+                boolean ttsLocal;
+                if (engine.length() == 2) {
+                    asrLocal = engine.charAt(0) == 'l';
+                    ttsLocal = engine.charAt(1) == 'l';
+                } else {
+                    // 兼容旧链接：两个独立开关，缺省值取默认组合
+                    String a = param(q, "asrlocal");
+                    String t = param(q, "ttslocal");
+                    asrLocal = a.isEmpty() ? Settings.DEFAULT_ASR_LOCAL : "1".equals(a);
+                    ttsLocal = t.isEmpty() ? Settings.DEFAULT_TTS_LOCAL : "1".equals(t);
+                }
                 if (ctx != null) {
                     Settings.setBool(ctx, Settings.KEY_VOICE_CONTINUOUS, continuous);
                     Settings.setBool(ctx, Settings.KEY_ASR_LOCAL, asrLocal);
                     Settings.setBool(ctx, Settings.KEY_TTS_LOCAL, ttsLocal);
-                    // 模型刚打开时预热一次，避免下一句话才现加载 22MB
+                    // 刚切到端上识别时预热一次，避免下一句话才现加载 25MB 模型；
+                    // 切回云端则把模型释放掉，别白占 25MB 常驻内存
                     if (asrLocal) LocalAsr.warmup(ctx);
+                    else LocalAsr.releaseIfDisabled(ctx);
                 }
                 body = page("语音设置已保存：连续对话" + (continuous ? "开" : "关")
-                        + "，识别走" + (asrLocal ? "本地离线模型" : "云端豆包")
-                        + "，合成走" + (ttsLocal ? "端上 TTS" : "云端豆包") + "。", null);
+                        + "，识别走" + (asrLocal ? "端上离线模型" : "云端豆包")
+                        + "，合成走" + (ttsLocal ? "端上 TTS" : "云端豆包") + "，下一句话生效。"
+                        + (asrLocal ? "" : "云端识别需要先填好豆包凭据。")
+                        + (ttsLocal ? "" : "云端合成需要豆包 TTS 可用。"), null);
             } else if (route.equals("/save_wake")) {
                 String q = query(path);
                 String w = param(q, "word");
@@ -612,10 +628,11 @@ public class ConfigServer {
           .append("<button type=\"submit\">保存唤醒词</button></form>");
         boolean continuous = ctx == null || Settings.getBool(ctx,
                 Settings.KEY_VOICE_CONTINUOUS, true);
-        boolean asrLocal = ctx == null || Settings.getBool(ctx,
-                Settings.KEY_ASR_LOCAL, true);
-        boolean ttsLocal = ctx == null || Settings.getBool(ctx,
-                Settings.KEY_TTS_LOCAL, true);
+        boolean asrLocal = ctx == null ? Settings.DEFAULT_ASR_LOCAL
+                : Settings.getBool(ctx, Settings.KEY_ASR_LOCAL, Settings.DEFAULT_ASR_LOCAL);
+        boolean ttsLocal = ctx == null ? Settings.DEFAULT_TTS_LOCAL
+                : Settings.getBool(ctx, Settings.KEY_TTS_LOCAL, Settings.DEFAULT_TTS_LOCAL);
+        String engine = (asrLocal ? "l" : "c") + (ttsLocal ? "l" : "c");
         sb.append("<form action=\"/save_voice\" method=\"get\">")
           .append("<label>连续对话</label><select name=\"continuous\">")
           .append("<option value=\"1\"").append(continuous ? " selected" : "")
@@ -624,20 +641,25 @@ public class ConfigServer {
           .append(">关闭（每轮都要说唤醒词）</option>")
           .append("</select><div class=\"hint\">开启后，回答完会自动进入 follow-up 聆听窗口；"
                   + "窗口内说话不需要再说「小布小布」。</div>")
-          .append("<label>语音识别</label><select name=\"asrlocal\">")
-          .append("<option value=\"1\"").append(asrLocal ? " selected" : "")
-          .append(">本地离线模型（sherpa-onnx，音频不出设备）</option>")
-          .append("<option value=\"0\"").append(!asrLocal ? " selected" : "")
-          .append(">云端豆包 ASR（需要联网）</option>")
-          .append("</select><div class=\"hint\">本地模型随 APK 安装，先说唤醒词再说话；"
-                  + "识别质量略低于云端，但断网、隐私场景完全可用。</div>")
-          .append("<label>语音合成</label><select name=\"ttslocal\">")
-          .append("<option value=\"1\"").append(ttsLocal ? " selected" : "")
-          .append(">端上系统 TTS（更快、离线）</option>")
-          .append("<option value=\"0\"").append(!ttsLocal ? " selected" : "")
-          .append(">云端豆包 TTS（音色更接近小布）</option>")
-          .append("</select><div class=\"hint\">端上合成没有网络往返；如果系统没装中文语音包，"
-                  + "会自动回退云端。</div>")
+          .append("<label>语音引擎</label><select name=\"engine\">")
+          .append("<option value=\"lc\"").append(engine.equals("lc") ? " selected" : "")
+          .append(">端上识别 + 云端合成（默认：听得懂不要网，音色像小布）</option>")
+          .append("<option value=\"ll\"").append(engine.equals("ll") ? " selected" : "")
+          .append(">端上识别 + 端上合成（全离线，音频不出设备）</option>")
+          .append("<option value=\"cl\"").append(engine.equals("cl") ? " selected" : "")
+          .append(">云端识别 + 端上合成（识别更准，需联网）</option>")
+          .append("<option value=\"cc\"").append(engine.equals("cc") ? " selected" : "")
+          .append(">云端识别 + 云端合成（全云端，断网不可用）</option>")
+          .append("</select><div class=\"hint\">识别决定「听懂」这一段，合成决定「说话」这一段，"
+                  + "两者独立。端上识别用随 APK 安装的 sherpa-onnx 中文模型，音频不出设备；"
+                  + "端上合成没有网络往返，缺中文语音包会自动回退云端；"
+                  + "云端侧需要先填好豆包 Api Key 与资源 ID。保存后下一句话生效，无需重启。</div>")
+          .append("<div class=\"hint\">当前状态：识别 "
+                  + (asrLocal ? LocalAsr.stateText() : "云端豆包")
+                  + "；合成 "
+                  + (ttsLocal ? (LocalTts.available() ? "端上引擎已就绪" : "端上引擎未就绪（首次播报时初始化）")
+                             : "云端豆包")
+                  + "。</div>")
           .append("<button type=\"submit\">保存语音设置</button></form>");
         return sb.toString();
     }
