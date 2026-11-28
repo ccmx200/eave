@@ -16,15 +16,6 @@ public final class Bridge {
         } catch (Throwable ignored) { }
     }
 
-    public static void setNightVolume(Context c, boolean on) {
-        try {
-            Intent i = new Intent("com.margin.shell.SET_NIGHT_VOL");
-            i.setPackage("com.margin.home");
-            i.putExtra("value", on);
-            c.sendBroadcast(i);
-        } catch (Throwable ignored) { }
-    }
-
     public static void setAutoQueue(Context c, boolean on) {
         try {
             Intent i = new Intent("com.margin.shell.SET_AUTO_QUEUE");

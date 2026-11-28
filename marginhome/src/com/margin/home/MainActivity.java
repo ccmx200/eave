@@ -160,6 +160,7 @@ public class MainActivity extends Activity {
     private AppAdapter adapter;
     private boolean appsLoaded = false;
     private long lastWeatherAt = 0L;
+    private volatile boolean weatherRefreshing = false;
 
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
@@ -2261,16 +2262,18 @@ public class MainActivity extends Activity {
     }
 
     private void refreshWeather() {
+        if (weatherRefreshing) return;
+        weatherRefreshing = true;
         lastWeatherAt = System.currentTimeMillis();
-        weatherCity.setText(weather.city);
+        setText(weatherCity, weather.city);
         new Thread(new Runnable() {
             @Override public void run() {
                 final boolean ok = weather.refresh();
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
-                        weatherTemp.setText(weather.temp);
-                        weatherDesc.setText(weather.desc);
-                        weatherCity.setText(weather.city);
+                        setText(weatherTemp, weather.temp);
+                        setText(weatherDesc, weather.desc);
+                        setText(weatherCity, weather.city);
                         weatherIcon.setCode(weather.code);
                         // 三项指标：有数据才显示，整行都为空时连行一起隐藏
                         String air = !weather.airCategory.isEmpty()
@@ -2317,6 +2320,7 @@ public class MainActivity extends Activity {
                         // 天气回来后马上补一次问候副标题和建议（不必等 ticker 的 15s 周期）
                         updateGreeting();
                         updateSuggestChip();
+                        weatherRefreshing = false;
                     }
                 });
             }
@@ -2426,23 +2430,53 @@ public class MainActivity extends Activity {
     }
 
     private void bindForecast() {
+        boolean forecastValid = weather.updatedAt != 0L;
+        for (int i = 0; i < 3 && forecastValid; i++) {
+            if (Float.isNaN(weather.dayMin[i]) || Float.isInfinite(weather.dayMin[i])
+                    || Float.isNaN(weather.dayMax[i]) || Float.isInfinite(weather.dayMax[i])
+                    || weather.dayMin[i] > weather.dayMax[i]) forecastValid = false;
+            if (weather.dayMax[i] == 0f && weather.dayMin[i] == 0f
+                    && weather.dayCode[i] < 0) forecastValid = false;
+        }
         if (weatherHiLo != null) {
-            weatherHiLo.setText(String.format(Locale.US, "%d\u00b0 / %d\u00b0",
-                    Math.round(weather.dayMax[0]), Math.round(weather.dayMin[0])));
+            if (forecastValid) {
+                setText(weatherHiLo, String.format(Locale.US, "%d\u00b0 / %d\u00b0",
+                        Math.round(weather.dayMax[0]), Math.round(weather.dayMin[0])));
+            } else {
+                setText(weatherHiLo, "-- / --");
+            }
         }
         float lo = Float.MAX_VALUE, hi = -Float.MAX_VALUE;
         for (int i = 0; i < 3; i++) {
             lo = Math.min(lo, weather.dayMin[i]);
             hi = Math.max(hi, weather.dayMax[i]);
         }
-        if (lo > hi) { lo = 0; hi = 1; }
+        if (lo > hi) {
+            lo = 0;
+            hi = 1;
+        } else if (hi - lo < 6f) {
+            float center = (lo + hi) * 0.5f;
+            lo = center - 3f;
+            hi = center + 3f;
+        }
         String[] fixed = {"今天", "明天", "后天"};
         for (int i = 0; i < 3; i++) {
             setText(dayNames[i], fixed[i]);
-            dayIcons[i].setCode(weather.dayCode[i] >= 0 ? weather.dayCode[i] : weather.code);
-            setText(dayTemps[i], String.format(Locale.US, "%d/%d°",
-                    Math.round(weather.dayMax[i]), Math.round(weather.dayMin[i])));
-            dayBars[i].setRange(weather.dayMin[i], weather.dayMax[i], lo, hi);
+            if (dayIcons[i] != null) {
+                dayIcons[i].setCode(weather.dayCode[i] >= 0 ? weather.dayCode[i] : weather.code);
+            }
+            if (forecastValid) {
+                setText(dayTemps[i], String.format(Locale.US, "%d/%d°",
+                        Math.round(weather.dayMax[i]), Math.round(weather.dayMin[i])));
+                if (dayBars[i] != null) {
+                    dayBars[i].setRange(weather.dayMin[i], weather.dayMax[i], lo, hi);
+                }
+            } else {
+                setText(dayTemps[i], "--°");
+                if (dayBars[i] != null) {
+                    dayBars[i].setAvailable(false);
+                }
+            }
         }
     }
 

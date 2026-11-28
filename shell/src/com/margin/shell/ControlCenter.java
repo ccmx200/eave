@@ -43,7 +43,6 @@ public class ControlCenter extends ControlPanel {
     private static final String TAG = "ControlCenter";
 
     private ShellState theme;
-    private TextView modeBtn;
     private final List<TileRef> tiles = new ArrayList<TileRef>();
 
     private static final class TileRef {
@@ -137,22 +136,6 @@ public class ControlCenter extends ControlPanel {
         dlp.leftMargin = dp(16);
         dlp.bottomMargin = dp(3);
         head.addView(dateTv, dlp);
-
-        modeBtn = new TextView(c);
-        modeBtn.setTextSize(13);
-        modeBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
-        modeBtn.setTypeface(Fonts.sans(c));
-        modeBtn.setTag("mode:button");
-        modeBtn.setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) {
-                Bridge.setNightMode(ctx, ShellState.nextMode(theme.mode));
-            }
-        });
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        mlp.leftMargin = dp(12);
-        mlp.bottomMargin = dp(3);
-        head.addView(modeBtn, mlp);
 
         head.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1f));
 
@@ -397,11 +380,13 @@ public class ControlCenter extends ControlPanel {
 
         // ── 圆形磁贴：两排共 9 个 ──
         sheet.addView(tileRow(
-                new String[]{"夜间轻音", "自动续歌", "待机变暗", "画面唤醒", "小布"},
-                new int[]{R.drawable.ic_moon, R.drawable.ic_loop,
+                new String[]{theme.night ? "深色模式" : "亮色模式",
+                        "自动续歌", "待机变暗", "画面唤醒", "小布"},
+                new int[]{theme.night ? R.drawable.ic_moon : R.drawable.ic_sun,
+                        R.drawable.ic_loop,
                         R.drawable.ic_dim, R.drawable.ic_camwake, R.drawable.ic_assistant},
                 new boolean[]{
-                        theme.nightVol,
+                        theme.night,
                         theme.autoQueue,
                         theme.dim,
                         theme.camwake,
@@ -485,7 +470,10 @@ public class ControlCenter extends ControlPanel {
                 applyTile(ref);
                 bounce(ref.btn);
                 if (ref.idx == 0) {
-                    Bridge.setNightVolume(ctx, now);
+                    // 深色模式：不写本地状态，命令交桌面 decision，等状态回传再刷新。
+                    // 当前深色 → 切亮色(day)；当前亮色 → 切深色(night)。
+                    Bridge.setNightMode(ctx, theme.night ? ShellState.MODE_DAY
+                            : ShellState.MODE_NIGHT);
                 } else if (ref.idx == 1) {
                     Bridge.setAutoQueue(ctx, now);
                 } else if (ref.idx == 2) {
@@ -636,15 +624,6 @@ public class ControlCenter extends ControlPanel {
         if (backdrop.getDrawable() != null) backdrop.setColorFilter(theme.backdropTint());
         else backdrop.clearColorFilter();
 
-        modeBtn.setText("夜航 · " + ShellState.modeLabel(theme.mode));
-        modeBtn.setTextColor(theme.night && ShellState.MODE_NIGHT.equals(theme.mode)
-                ? theme.accent() : theme.muted());
-        GradientDrawable modeBg = new GradientDrawable();
-        modeBg.setCornerRadius(dp(12));
-        modeBg.setColor(theme.chipOff());
-        modeBg.setStroke(dp(1), theme.chipStroke());
-        modeBtn.setBackground(modeBg);
-
         brightness.setAccent(theme.night ? theme.icon() : 0xFFFFFFFF);
         brightness.setTrackColor(theme.track());
         brightness.setValueColor(theme.sub());
@@ -657,9 +636,14 @@ public class ControlCenter extends ControlPanel {
         } catch (Throwable ignored) { }
 
         for (TileRef r : tiles) {
-            if (r.idx == 0) r.on = theme.nightVol;
-            else if (r.idx == 1) r.on = theme.autoQueue;
+            if (r.idx == 0) {
+                r.on = theme.night;
+                r.cap.setText(theme.night ? "深色模式" : "亮色模式");
+                r.icon.setImageResource(theme.night
+                        ? R.drawable.ic_moon : R.drawable.ic_sun);
+            } else if (r.idx == 1) r.on = theme.autoQueue;
             else if (r.idx == 2) r.on = theme.dim;
+            else if (r.idx == 3) r.on = theme.camwake;
             applyTile(r);
         }
         paintTags(this);

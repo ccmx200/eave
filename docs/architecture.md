@@ -127,7 +127,7 @@ listening → waiting → thinking → speaking → followup
 - 左/右边缘手势
 - 控制中心
 - 音乐控制、亮度、音量
-- 夜航三态切换（顶部胶囊），主题用 `ShellState` 语义色重绘
+- 深色/亮色一键切换磁贴，主题用 `ShellState` 语义色重绘
 - Shell 只发命令，不写本地影子设置；桌面是唯一状态源
 - 与桌面通过 `ShellBridgeReceiver` / `ShellStateNotifier` 双向广播联动
 

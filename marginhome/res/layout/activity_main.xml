@@ -610,14 +610,14 @@
                             <com.margin.home.TempBarView
                                 android:id="@+id/day_bar_0"
                                 android:layout_width="0dp"
-                                android:layout_height="6dp"
+                                android:layout_height="10dp"
                                 android:layout_marginLeft="10dp"
                                 android:layout_marginRight="10dp"
                                 android:layout_weight="1" />
 
                             <TextView
                                 android:id="@+id/day_temp_0"
-                                android:layout_width="48dp"
+                                android:layout_width="52dp"
                                 android:layout_height="wrap_content"
                                 android:fontFamily="monospace"
                                 android:gravity="right"
@@ -655,14 +655,14 @@
                             <com.margin.home.TempBarView
                                 android:id="@+id/day_bar_1"
                                 android:layout_width="0dp"
-                                android:layout_height="6dp"
+                                android:layout_height="10dp"
                                 android:layout_marginLeft="10dp"
                                 android:layout_marginRight="10dp"
                                 android:layout_weight="1" />
 
                             <TextView
                                 android:id="@+id/day_temp_1"
-                                android:layout_width="48dp"
+                                android:layout_width="52dp"
                                 android:layout_height="wrap_content"
                                 android:fontFamily="monospace"
                                 android:gravity="right"
@@ -700,14 +700,14 @@
                             <com.margin.home.TempBarView
                                 android:id="@+id/day_bar_2"
                                 android:layout_width="0dp"
-                                android:layout_height="6dp"
+                                android:layout_height="10dp"
                                 android:layout_marginLeft="10dp"
                                 android:layout_marginRight="10dp"
                                 android:layout_weight="1" />
 
                             <TextView
                                 android:id="@+id/day_temp_2"
-                                android:layout_width="48dp"
+                                android:layout_width="52dp"
                                 android:layout_height="wrap_content"
                                 android:fontFamily="monospace"
                                 android:gravity="right"
