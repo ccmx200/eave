@@ -22,8 +22,10 @@ import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig;
  *
  * 与云端 AsrClient 的区别：
  * - 不建连、不上传音频，唤醒词之后的每一句话都不离开设备；
- * - 第一次加载模型约 1~3 秒（22MB），所以 WakeService 启动时就预热；
- * - 录音期间 acceptWaveform 只做特征，录完再一次性 decode，保证录音循环不被拖慢。
+ * - 第一次加载模型要 20 秒上下（22MB int8 + MT8167），所以 WakeService 启动时就预热；
+ * - 录音期间只把 PCM 攒起来，录完再做去直流 + 峰值归一化 + 一次性 decode。
+ *   归一化必须在整段上做：这个 14M int8 模型对输入电平很敏感，远场小声说话
+ *   （峰值 3~5k）直接喂进去基本只吐出 1~2 个字，抬到 0.6 满量程后能多认出一截。
  *
  * 失败语义与 AsrClient 对齐：返回 "ERR:local:xxx" 表示本地引擎不可用/解码失败，
  * 返回 null 表示确实没有人声。是否回退云端由 voice.asr.local 开关决定，默认关闭回退。
@@ -178,8 +180,12 @@ public final class LocalAsr {
         private final OnlineRecognizer rec;
         private final OnlineStream stream;
         private final String error;
-        private float[] floats = new float[4096];
+        /** 整段原始 PCM（16k/16bit/mono）。录音期只攒，录完统一预处理再喂模型。 */
+        private short[] pcm = new short[SAMPLE_RATE * 8];
+        private int pcmLen;
         private boolean closed;
+        /** 单轮最长 15 秒，留一倍余量防止 VAD 拖尾。 */
+        private static final int MAX_SAMPLES = SAMPLE_RATE * 30;
 
         private Session(OnlineRecognizer rec, OnlineStream stream, String error) {
             this.rec = rec;
@@ -197,16 +203,42 @@ public final class LocalAsr {
             }
         }
 
-        /** 录音循环里每帧调用；只做特征，不 decode，避免拖慢 200ms 的录音节奏。 */
-        public void feed(short[] pcm, int len) {
+        /** 录音循环里每帧调用；只攒 PCM，不做特征也不 decode，录音节奏不受影响。 */
+        public void feed(short[] buf, int len) {
             if (closed || stream == null || len <= 0) return;
-            if (floats.length < len) floats = new float[len];
-            for (int i = 0; i < len; i++) floats[i] = pcm[i] / 32768.0f;
-            try {
-                stream.acceptWaveform(floats, SAMPLE_RATE);
-            } catch (Throwable t) {
-                Log.w(TAG, "acceptWaveform failed", t);
+            if (pcmLen + len > MAX_SAMPLES) return;
+            if (pcmLen + len > pcm.length) {
+                int cap = Math.min(MAX_SAMPLES, Math.max(pcmLen + len, pcm.length * 2));
+                pcm = java.util.Arrays.copyOf(pcm, cap);
             }
+            System.arraycopy(buf, 0, pcm, pcmLen, len);
+            pcmLen += len;
+        }
+
+        /**
+         * 去直流 + 峰值归一化。
+         * 只放大不衰减：本来电平就够的录音保持原样，避免把已经贴顶的样本推出界。
+         */
+        private float[] prepare() {
+            int n = pcmLen;
+            long sum = 0;
+            int peak = 0;
+            for (int i = 0; i < n; i++) {
+                sum += pcm[i];
+                int a = pcm[i] < 0 ? -pcm[i] : pcm[i];
+                if (a > peak) peak = a;
+            }
+            double dc = sum / (double) Math.max(1, n);
+            float gain = 1.0f;
+            if (peak > 300) {
+                gain = (float) Math.min(6.0, (0.6 * 32768.0) / peak);
+                if (gain < 1.0f) gain = 1.0f;
+            }
+            float[] out = new float[n];
+            for (int i = 0; i < n; i++) {
+                out[i] = (float) (((pcm[i] - dc) * gain) / 32768.0);
+            }
+            return out;
         }
 
         /** 结束并取文本；null=没人声，ERR:local:*=本地引擎失败。 */
@@ -216,7 +248,13 @@ public final class LocalAsr {
             }
             long deadline = System.currentTimeMillis() + Math.max(1000L, timeoutMs);
             try {
-                // 录音期间没 decode，这里先把已缓存的特征全部跑完，再补结束帧。
+                if (pcmLen < SAMPLE_RATE / 3) {   // 不足 300ms，没内容可认
+                    Log.i(TAG, "local asr skip, too short " + pcmLen + " samples");
+                    return null;
+                }
+                long t0 = System.currentTimeMillis();
+                stream.acceptWaveform(prepare(), SAMPLE_RATE);
+                // 整段喂完再补结束帧，让编码器把右上下文吃完。
                 while (rec.isReady(stream)) {
                     if (System.currentTimeMillis() > deadline) {
                         Log.w(TAG, "decode timed out before inputFinished");
@@ -236,7 +274,12 @@ public final class LocalAsr {
                 String text = r == null ? null : r.getText();
                 if (text == null) return null;
                 text = clean(text);
-                Log.i(TAG, "asr local chars=" + text.length());
+                // 本地识别的内容不出设备，logcat 里留一份原文方便对照识别质量
+                // （云端识别仍然只记长度，不上屏也不落盘）。
+                String preview = text.length() > 40 ? text.substring(0, 40) + "…" : text;
+                Log.i(TAG, "asr local chars=" + text.length()
+                        + " audio=" + (pcmLen / 16) + "ms decode=" + (System.currentTimeMillis() - t0) + "ms"
+                        + " text=" + preview);
                 return text;
             } catch (Throwable t) {
                 Log.w(TAG, "local decode failed", t);
@@ -253,6 +296,8 @@ public final class LocalAsr {
         private void close() {
             if (closed) return;
             closed = true;
+            pcm = new short[0];
+            pcmLen = 0;
             try { if (stream != null) stream.release(); } catch (Throwable ignored) { }
         }
     }

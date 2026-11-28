@@ -88,9 +88,11 @@ public class ConfigServer {
         String deepseekBase();
         void saveDeepSeek(String key, String base);
         String doubaoKey();
+        /** 旧版控制台 App ID；空串表示走新版 X-Api-Key 鉴权。 */
+        String doubaoAppId();
         String ttsVoice();
         String asrResource();
-        void saveDoubao(String key, String voice, String asrRes);
+        void saveDoubao(String appId, String key, String voice, String asrRes);
         String qwJwtIss();
         String qwJwtSub();
         String qwJwtKid();
@@ -231,7 +233,8 @@ public class ConfigServer {
                 body = page("待机变暗已设为 " + (sec <= 0 ? "关闭" : sec + " 秒") + "。", null);
             } else if (route.equals("/save_db")) {
                 String q = query(path);
-                hook.saveDoubao(param(q, "key"), param(q, "voice"), param(q, "asr"));
+                hook.saveDoubao(param(q, "appid"), param(q, "key"),
+                        param(q, "voice"), param(q, "asr"));
                 body = page("豆包配置已保存。", null);
             } else if (route.equals("/save_ds")) {
                 String q = query(path);
@@ -602,6 +605,51 @@ public class ConfigServer {
         return sb.toString();
     }
 
+    /**
+     * 语音可用性自检。
+     *
+     * 语音链路有三段彼此独立的前提：对话密钥、识别引擎、合成引擎。
+     * 任何一段缺失，用户听到的都是「喊了没反应」或「完全没声音」，
+     * 而这三种静默在设备上看起来一模一样。这里把缺的那段直接摆在配置页上，
+     * 不用翻 logcat 就能判断是「没配密钥」还是「本机没有 TTS 引擎」。
+     */
+    private String voiceHealth() {
+        boolean dsOk = ctx != null && notEmpty(ApiConfig.dsKey(ctx));
+        boolean dbOk = ctx != null && notEmpty(ApiConfig.doubaoKey(ctx));
+        boolean ttsEngine = LocalTts.enginePresent(ctx);
+        boolean ttsReady = LocalTts.available();
+        boolean ttsDead = LocalTts.unusable() || !ttsEngine;
+        boolean asrModel = ctx != null && LocalAsr.modelPresent(ctx);
+        boolean asrReady = LocalAsr.available();
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("<div class=\"hint\">语音自检 —— 对话：")
+          .append(dsOk ? "密钥已配置" : "<b>密钥未配置，喊了也不会有回答</b>")
+          .append("｜豆包：")
+          .append(dbOk ? ("密钥已配置（" + (ApiConfig.doubaoLegacyAuth(ctx)
+                        ? "旧版：App ID + Access Token" : "新版：X-Api-Key") + "）")
+                        : "<b>密钥未配置，云端识别/合成不可用</b>")
+          .append("｜系统 TTS 引擎：")
+          .append(ttsDead ? "<b>不可用，端上合成没有声音</b>"
+                          : (ttsReady ? "已就绪" : "可用，首次播报时初始化"))
+          .append("｜本地识别模型：")
+          .append(!asrModel ? "<b>缺失，请重装完整 APK</b>"
+                            : (asrReady ? "已就绪" : LocalAsr.stateText()))
+          .append("</div>");
+        // 三段里没有任何一段能出声时，再补一句能直接照做的结论
+        if (ttsDead && !dbOk) {
+            sb.append("<div class=\"hint\"><b>当前设备完全无法播报：</b>")
+              .append("没有系统 TTS 引擎，豆包密钥也没填。")
+              .append("先在本页填「豆包 Api Key」，再把语音引擎设为带云端合成的组合，")
+              .append("否则助手只会改面板文字。</div>");
+        }
+        return sb.toString();
+    }
+
+    private static boolean notEmpty(String s) {
+        return s != null && !s.trim().isEmpty();
+    }
+
     private String wakeSection() {
         String cur = ctx == null ? Settings.DEFAULT_WAKE_WORD
                 : Settings.getString(ctx, Settings.KEY_WAKE_WORD, Settings.DEFAULT_WAKE_WORD);
@@ -616,6 +664,7 @@ public class ConfigServer {
         sb.append("<h1>语音唤醒</h1>")
           .append("<div class=\"sub\">只换 KWS 关键词文件，小布调用接口、LLM 和音乐 Provider 都不变。")
           .append("当前：<b>").append(wakeWordName(cur)).append("</b>。</div>")
+          .append(voiceHealth())
           .append("<form action=\"/save_wake\" method=\"get\">")
           .append("<label>唤醒词</label><select name=\"word\">");
         for (String[] o : opts) {
@@ -1011,13 +1060,16 @@ public class ConfigServer {
     /** 豆包（ASR + TTS）配置段落。 */
     private String doubaoSection() {
         String key = hook == null ? "" : hook.doubaoKey();
+        String appId = hook == null ? "" : hook.doubaoAppId();
         String voice = hook == null ? "" : hook.ttsVoice();
         String asr = hook == null ? "" : hook.asrResource();
         return "<h1 style=\"margin-top:28px\">豆包（语音）</h1>"
-                + "<div class=\"sub\">ASR 和 TTS 共用同一个 Api Key。留空用内置值。</div>"
+                + "<div class=\"sub\">ASR 和 TTS 共用同一套凭据。</div>"
                 + "<form action=\"/save_db\" method=\"get\">"
-                + "<label>API KEY</label><input name=\"key\" value=\"" + escapeAttr(key)
-                + "\" placeholder=\"X-Api-Key\">"
+                + "<label>App ID（旧版控制台才填）</label><input name=\"appid\" value=\""
+                + escapeAttr(appId) + "\" placeholder=\"留空表示用新版 API Key\">"
+                + "<label>API KEY / Access Token</label><input name=\"key\" value=\"" + escapeAttr(key)
+                + "\" placeholder=\"新版填 API Key，旧版填 Access Token\">"
                 + "<label>TTS 音色</label><input name=\"voice\" value=\"" + escapeAttr(voice)
                 + "\" placeholder=\"zh_female_vv_uranus_bigtts\">"
                 + "<label>ASR 资源 ID</label><input name=\"asr\" value=\"" + escapeAttr(asr)

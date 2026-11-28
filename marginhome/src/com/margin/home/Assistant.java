@@ -179,6 +179,7 @@ public class Assistant {
         LocalTts.warmup(appContext);
         // 端上识别模型 20MB+，第一次加载要 1~3 秒；服务启动时就开始读，别等用户开口
         LocalAsr.warmup(appContext);
+        logVoiceHealth();
         final int round;
         final boolean restarting;
         synchronized (stateLock) {
@@ -260,6 +261,36 @@ public class Assistant {
     }
 
     /**
+     * 启动时把语音三段（对话密钥 / 识别 / 合成）的可用性打一行日志。
+     *
+     * 只记「有没有配」，绝不打印密钥内容。三段任意一段缺失，
+     * 用户侧表现都是「喊了没反应」，这一行能直接定位是哪一段。
+     */
+    private static void logVoiceHealth() {
+        logVoiceHealth(appContext);
+    }
+
+    /** 同上；服务启动时 appContext 还没建好，可以显式传一个 Context。 */
+    static void logVoiceHealth(Context ctx) {
+        final Context c = ctx != null ? ctx.getApplicationContext() : appContext;
+        if (c == null) return;
+        try {
+            boolean ds = dsKey() != null && !dsKey().trim().isEmpty();
+            boolean db = ApiConfig.doubaoKey(c) != null
+                    && !ApiConfig.doubaoKey(c).trim().isEmpty();
+            Log.i(TAG, "voice health: asr="
+                    + (LocalAsr.enabled(c) ? "local" : "cloud")
+                    + " tts=" + (LocalTts.enabled(c) ? "local" : "cloud")
+                    + " dsKey=" + (ds ? "ok" : "MISSING")
+                    + " doubaoKey=" + (db ? "ok" : "MISSING")
+                    + " doubaoAuth=" + (ApiConfig.doubaoLegacyAuth(c) ? "appid+token" : "x-api-key")
+                    + " ttsEngine=" + (LocalTts.enginePresent(c) ? "present" : "NONE"));
+        } catch (Throwable t) {
+            Log.w(TAG, "voice health check failed", t);
+        }
+    }
+
+    /**
      * 一轮或多轮对话。第 0 轮已经播过唤醒应答；开启连续对话时，
      * 回答完自动进入 follow-up 聆听窗口，窗口内无需再说唤醒词。
      */
@@ -267,6 +298,10 @@ public class Assistant {
         boolean continuous = appContext == null || com.margin.home.Settings.getBool(
                 appContext, com.margin.home.Settings.KEY_VOICE_CONTINUOUS, true);
         int maxTurns = continuous ? 50 : 1;
+        // 网络故障只补一次，避免断网时让用户反复对着助手说话
+        int netFailures = 0;
+        // 空识别结果自动重听一次：否则用户得重新喊唤醒词
+        int emptyRetries = 0;
         for (int turn = 0; turn < maxTurns; turn++) {
             if (interrupted) return;
             long turnStart = System.currentTimeMillis();
@@ -288,14 +323,17 @@ public class Assistant {
             if (pcm == null || pcm.length < 4800) {
                 if (utt.asr != null) utt.asr.abort();
                 if (utt.local != null) utt.local.abort();
-                Log.i(TAG, "turn " + turn + " no speech");
+                Log.i(TAG, "turn " + turn + " no speech"
+                        + (utt.weak ? " (weak signal)" : ""));
+                // 有声音但太弱：明确让用户靠近说，比静默结束或让模型瞎猜更有用。
+                if (utt.weak) say(ctx, "没听清，靠近一点再说");
                 break;
             }
             send(ctx, "waiting", "正在识别…");
             String text;
             boolean localAsr = utt.local != null;
             if (localAsr) {
-                // 端上识别：录音期间已经喂完特征，这里只等解码，不产生任何网络请求。
+                // 端上识别：录音期间只攒 PCM，这里做归一化 + 解码，不产生任何网络请求。
                 text = utt.local.finish(15000);
             } else {
                 text = utt.asr != null ? utt.asr.finish(12000) : null;
@@ -321,11 +359,27 @@ public class Assistant {
             }
             if (interrupted) return;
             if (text == null || text.startsWith("ERR:") || text.trim().isEmpty()) {
+                boolean emptyResult = text == null || text.trim().isEmpty();
+                // 识别确实没听到人声时，与其播一句「我没听清」然后让用户重新喊唤醒词，
+                // 不如在连续对话窗口里直接再听一次：成本只是一个回合，
+                // 而用户重喊唤醒词要等 KWS 重新起监听。
+                if (emptyResult && continuous && emptyRetries < 1 && turn < maxTurns - 1) {
+                    emptyRetries++;
+                    Log.i(TAG, "asr empty, auto re-listen");
+                    send(ctx, "followup", "没听清，再说一遍就行");
+                    continue;
+                }
                 String tip;
                 if (text == null || text.trim().isEmpty()) {
                     tip = "我没听清，再说一遍好吗";
                 } else if (text.startsWith("ERR:io:") || text.startsWith("ERR:timeout")) {
-                    tip = "网络没连上，等会儿再试";
+                    // 这句只会在云端识别（voice.asr.local=false）时出现。
+                    // 本机有网仍然连不上，是 DNS/TLS/代理或凭据问题，不能说成「没连上网」，
+                    // 否则用户会去反复折腾 WiFi。
+                    boolean onNet = networkAvailable(ctx);
+                    tip = onNet ? "连不上语音服务，检查一下豆包配置"
+                            : "现在没有网络，云端识别用不了";
+                    Log.w(TAG, "cloud asr net error, localNet=" + onNet + " detail=" + text);
                 } else if (text.startsWith("ERR:local:")) {
                     // 本地模式不会偷偷改走云端，免得用户以为“离线可用”其实在联网
                     tip = "本地语音模型没准备好，稍后再试";
@@ -356,8 +410,14 @@ public class Assistant {
                     + " followUp=" + followUpWanted + " decided=" + followUpDecided);
             if (interrupted) return;
             if (reply == null) {
-                say(ctx, "网络好像开小差了，等会儿再试");
-                break;
+                // 播报具体原因（断网 / 超时 / 密钥 / 余额），而不是一律「开小差」
+                say(ctx, lastNetTip());
+                // 网络抖动不该直接掐掉整轮会话：留一次机会让用户把原话说一遍，
+                // 不必重新喊唤醒词；第二次仍失败就收尾，不让人反复干等。
+                if (!continuous || netFailures >= 1 || turn >= maxTurns - 1) break;
+                netFailures++;
+                send(ctx, "followup", "网络不稳，再说一次就行");
+                continue;
             }
             // 模型漏调 set_follow_up 时，把“要不要继续”的决策与 TTS 播放并行；
             // 原来要等播完再发一次 LLM，用户每轮多等 1~2 秒。
@@ -498,6 +558,7 @@ public class Assistant {
         // 1) 等 TTS 真正结束（合成 + 播放）；2) 同时保证文字有足够阅读时间。
         //    合成失败（比如文本太长返回 0 段）时，也不能字刚出来就收面板。
         long start = System.currentTimeMillis();
+        long nextBargeTry = start;
         long minShow = Math.min(25000L, 1200L + text.length() * 60L);
         // 长故事/长播报可能超过 90 秒；硬等 5 分钟，且等待期间持续标记活动，
         // 避免 120 秒无活动看门狗把长 TTS 当成卡死。
@@ -507,9 +568,12 @@ public class Assistant {
                 lastActivityAt = System.currentTimeMillis();
                 // 起播 300ms 后再开检测：避 opening 的提示音/电流声，
                 // 也避免 TTS 合成阶段就抢麦克风。
-                if (bargeInEnabled && start + 300L <= System.currentTimeMillis()
+                if (bargeInEnabled && System.currentTimeMillis() >= nextBargeTry
+                        && start + 300L <= System.currentTimeMillis()
                         && CloudTts.isSpeaking()) {
-                    bargeInEnabled = false;   // 只启动一次
+                    nextBargeTry = System.currentTimeMillis() + 800L;
+                    // 不在这里锁死「只启动一次」：分段播报的句间空隙里 isSpeaking 会瞬时为 false，
+                    // 一旦在空隙检查就会整段回答都打不断。startBargeIn 内部已有 active 去重。
                     WakeService.startBargeIn(ctx);
                 }
                 if (interrupted) {
@@ -580,14 +644,17 @@ public class Assistant {
         short[] pcm;
         AsrClient.Session asr;
         LocalAsr.Session local;
+        /** 录到了声音但电平/时长明显不够（多半是噪声或太远），不值得送去识别。 */
+        boolean weak;
     }
 
     /**
      * 录音 + 自适应 VAD。
-     * - 300ms 预录环形缓冲，避免首字被切
-     * - 噪声底 EMA，门限随环境变化
+     * - 500ms 预录环形缓冲，避免首字被切
+     * - 噪声底取开头 5 帧最小值，门限随环境变化
      * - 说完静音 700ms 结束，单轮最长 15s
-     * - 同时把音频喂给识别会话（本地 sherpa-onnx 或云端流式），录完只等最终结果
+     * - 云端模式边录边推流；本地模式只攒 PCM，录完统一归一化再解码
+     * - 峰值 < 3500 或时长 < 350ms 的片段直接丢弃，不浪费一轮识别
      */
     private static short[] record(int noSpeechMs, Utterance utt) {
         AudioRecord rec = null;
@@ -620,7 +687,14 @@ public class Assistant {
             long lastVoice = 0;
             int maxPeak = 0;
             long lastData = System.currentTimeMillis();
-            double noise = 250.0;
+            // 噪声底：取开头 5 帧里最小的一帧，不用单帧直接定。
+            // 环境本来就有电视/风扇声时（峰值 2000+），从 250 起步会把底噪
+            // 当成人声；反过来第一帧正好是人声，单帧当底噪又会把门限抬到人声之上。
+            double noise = -1.0;
+            double minRms = Double.MAX_VALUE;
+            int noiseFrames = 0;
+            // 连续超门限的帧数：单帧瞬态（关门、碰桌子）不算开口说话
+            int hot = 0;
             while (true) {
                 if (interrupted) break;
                 int n = rec.read(buf, 0, buf.length);
@@ -634,9 +708,10 @@ public class Assistant {
                     continue;
                 }
                 lastData = nowMs;
-                // 边录边传：所有帧（含静音与预录）直接进识别，端点由本地/服务端自己判断
-                if (local != null) local.feed(buf, n);
-                else if (asr != null) asr.feed(buf, n);
+                // 识别只收语音段（见下面的 speech 分支）：唤醒后到开口之间的静音
+                // 一律不喂。本地模型是流式的，静音也照样要走一遍解码，
+                // 而 MT8167 上 RTF 接近 2 —— 多喂 1.8 秒静音就多等 3 秒多。
+                // 云端识别同理：少传静音也省一次上传。
                 int peak = 0;
                 long sumSq = 0;
                 for (int i = 0; i < n; i++) {
@@ -648,26 +723,49 @@ public class Assistant {
                 float lv = (float) Math.min(1.0, rms / 2200.0);
                 micLevel = micLevel * 0.6f + lv * 0.4f;
                 long now = System.currentTimeMillis();
-                double gate = Math.max(350.0, noise * 2.0);
+                if (noise < 0) {
+                    if (rms < minRms) minRms = rms;
+                    if (++noiseFrames >= 5) noise = Math.max(150.0, minRms);
+                }
+                // 底噪还没量完时把门限顶到天上，这 500ms 只攒 preRoll 不判定。
+                double gate = noise < 0 ? Double.MAX_VALUE : Math.max(350.0, noise * 2.0);
                 if (!speech) {
-                    // 峰值 + RMS 双条件：TTS/远场人声的 RMS 可能不高，但峰值明显。
-                    if ((rms > gate || peak > 900) && peak > 450) {
+                    // 峰值 + RMS 双条件：远场人声的 RMS 可能不高，但峰值明显。
+                    // 绝对门限随噪声底浮动，否则安静房间里的稳定底噪也能触发；
+                    // 实测纯风扇/空调声的峰值在 2400 上下，所以峰值门限不能再低于 2000，
+                    // 否则会把两秒噪声当成一句话送去识别，白等 3 秒还容易让模型瞎猜两个字。
+                    // 再要求连续 3 帧（300ms）超限，单帧瞬态不再算说话——
+                    // 这 300ms 的延迟由 preRoll 的 500ms 预录兜住，不会吃字。
+                    boolean longHot = (rms > gate || peak > Math.max(2000.0, noise * 6.0))
+                            && peak > 900;
+                    hot = longHot ? hot + 1 : 0;
+                    if (hot >= 3) {
                         speech = true;
                         lastVoice = now;
-                        // 把说话前的 300ms 尾帧补回去，避免第一个字被吃掉。
-                        for (short[] f : preRoll) writeShorts(bos, f, f.length);
+                        // 把说话前的预录帧补回去，避免第一个字被吃掉。
+                        for (short[] f : preRoll) {
+                            writeShorts(bos, f, f.length);
+                            if (local != null) local.feed(f, f.length);
+                            else if (asr != null) asr.feed(f, f.length);
+                        }
                         preRoll.clear();
                         writeShorts(bos, buf, n);
-                        Log.i(TAG, "speech start, gate=" + Math.round(gate));
+                        if (local != null) local.feed(buf, n);
+                        else if (asr != null) asr.feed(buf, n);
+                        Log.i(TAG, "speech start, gate=" + Math.round(gate) + " noise=" + Math.round(noise));
                     } else {
-                        if (rms < noise * 1.6) noise = noise * 0.97 + rms * 0.03;
+                        if (rms < noise * 2.5) noise = noise * 0.9 + rms * 0.1;
                         preRoll.addLast(java.util.Arrays.copyOf(buf, n));
-                        while (preRoll.size() > 3) preRoll.removeFirst();
+                        while (preRoll.size() > 5) preRoll.removeFirst();
                         if (now - start > noSpeechMs) break;
                     }
                 } else {
                     writeShorts(bos, buf, n);
-                    if (rms > gate || peak > 700) lastVoice = now;
+                    if (local != null) local.feed(buf, n);
+                    else if (asr != null) asr.feed(buf, n);
+                    // 续话门限用「相对噪声底」的峰值：底噪大时 voice 仍能续上，
+                    // 而电视/风扇这类稳定噪声不会把一句话一直拖到 15 秒上限。
+                    if (rms > gate || peak > Math.max(700.0, noise * 3.0)) lastVoice = now;
                     if (now - lastVoice > 700) break;
                     if (now - start > 15000) break;
                 }
@@ -679,6 +777,16 @@ public class Assistant {
                 out[i] = (short) ((bytes[i * 2] & 0xff) | (bytes[i * 2 + 1] << 8));
             }
             Log.i(TAG, "recorded samples=" + out.length + " maxPeak=" + maxPeak);
+            // 噪声/远场弱信号不送识别：本地模型 RTF≈1.6，白跑一轮要 3 秒；
+            // 更糟的是它在这类片段上常吐出 1~2 个字，会被当成指令发给大模型，
+            // 用户听到一个牛头不对马嘴的回答，比直接说"没听清"差得多。
+            if (out.length < 16000 * 0.35 || maxPeak < 3500) {
+                Log.w(TAG, "weak speech dropped: " + (out.length / 16) + "ms maxPeak=" + maxPeak);
+                if (utt != null) utt.weak = out.length > 0;
+                if (asr != null) asr.abort();
+                if (local != null) local.abort();
+                return new short[0];
+            }
             if (utt != null) utt.pcm = out;
             return out;
         } catch (Exception e) {
@@ -937,46 +1045,60 @@ public class Assistant {
             followUpDecided = true;
             return fast;
         }
-        long now = System.currentTimeMillis();
-        synchronized (history) {
-            // 30 分钟没有说话就当作新会话，避免旧上下文串味
-            if (now - lastChatAt > SESSION_TTL_MS) history.clear();
-            lastChatAt = now;
+        // 确实没网就别去等 5 秒连接超时：直接给结论，用户还能立刻重试
+        if (!networkAvailable(ctx)) {
+            LAST_NET_TIP.set("现在没有网络，先连上 WiFi");
+            Log.w(TAG, "llm skipped: no active network");
+            return null;
         }
-        StringBuilder used = new StringBuilder();
-        String reply = chatInner(ctx, userText, used, "");
-        // 只说不做：明显是动作指令却没调任何工具，追加系统提醒再要一次
-        if (used.length() == 0 && looksLikeAction(userText)) {
-            Log.w(TAG, "no tool call for action intent, retry with nudge");
-            StringBuilder used2 = new StringBuilder();
-            String retry = chatInner(ctx, userText, used2,
-                    "\n\n【系统提醒】用户这句话是要执行动作，你上一轮没有调用任何工具就直接回答了。"
-                    + "现在就调用对应的工具，不要只说不做。");
-            if (used2.length() > 0 && retry != null) {
-                reply = retry;
-                used = used2;
-            }
-        }
-        if (reply != null && !reply.isEmpty()) {
+        beginNetBudget();
+        try {
+            long now = System.currentTimeMillis();
             synchronized (history) {
-                history.add(new JSONObject().put("role", "user").put("content", userText));
-                history.add(new JSONObject().put("role", "assistant").put("content", reply));
-                while (history.size() > MAX_HISTORY) history.remove(0);
-                // 再按总字数裁剪：老的先走
-                int chars = 0;
-                for (int i = history.size() - 1; i >= 0; i--) {
-                    chars += history.get(i).optString("content", "").length();
-                    if (chars > MAX_HISTORY_CHARS && i > 0) {
-                        history.remove(i - 1);
-                        i--;
+                // 30 分钟没有说话就当作新会话，避免旧上下文串味
+                if (now - lastChatAt > SESSION_TTL_MS) history.clear();
+                lastChatAt = now;
+            }
+            StringBuilder used = new StringBuilder();
+            String reply = chatInner(ctx, userText, used, "");
+            // 只说不做：明显是动作指令却没调任何工具，追加系统提醒再要一次
+            if (used.length() == 0 && looksLikeAction(userText)) {
+                Log.w(TAG, "no tool call for action intent, retry with nudge");
+                StringBuilder used2 = new StringBuilder();
+                String retry = chatInner(ctx, userText, used2,
+                        "\n\n【系统提醒】用户这句话是要执行动作，你上一轮没有调用任何工具就直接回答了。"
+                        + "现在就调用对应的工具，不要只说不做。");
+                if (used2.length() > 0 && retry != null) {
+                    reply = retry;
+                    used = used2;
+                }
+            }
+            if (reply != null && !reply.isEmpty()) {
+                synchronized (history) {
+                    history.add(new JSONObject().put("role", "user").put("content", userText));
+                    history.add(new JSONObject().put("role", "assistant").put("content", reply));
+                    while (history.size() > MAX_HISTORY) history.remove(0);
+                    // 再按总字数裁剪：成对（user + assistant）从最老的开始丢。
+                    // 只删单条会让角色交替断掉，模型容易把上一轮回答当成用户刚说的话。
+                    int chars = 0;
+                    for (int i = 0; i < history.size(); i++) {
+                        chars += history.get(i).optString("content", "").length();
+                    }
+                    while (chars > MAX_HISTORY_CHARS && history.size() >= 2) {
+                        chars -= history.get(0).optString("content", "").length();
+                        chars -= history.get(1).optString("content", "").length();
+                        history.remove(0);
+                        history.remove(0);
                     }
                 }
             }
+            try {
+                Prefs.logTurn(appContext != null ? appContext : ctx, userText, used.toString(), reply);
+            } catch (Exception ignored) { }
+            return reply;
+        } finally {
+            endNetBudget();
         }
-        try {
-            Prefs.logTurn(appContext != null ? appContext : ctx, userText, used.toString(), reply);
-        } catch (Exception ignored) { }
-        return reply;
     }
 
     private static String timeContext() {
@@ -1118,6 +1240,8 @@ public class Assistant {
     /** 模型漏调 set_follow_up 时的兜底决策：强制 DeepSeek 只调用这个工具。 */
     private static boolean decideFollowUp(Context ctx, String userText, String reply) {
         try {
+            // 决策只是补充信息：给它 8 秒预算，网络差时别让线程长时间挂着重试
+            NET_DEADLINE.set(Long.valueOf(System.currentTimeMillis() + 8000L));
             JSONArray messages = new JSONArray();
             messages.put(new JSONObject().put("role", "system").put("content",
                     "你只负责判断是否需要继续对话。必须调用 set_follow_up，不要输出其他内容。"
@@ -1159,45 +1283,181 @@ public class Assistant {
             }
         } catch (Throwable t) {
             Log.w(TAG, "decide follow-up failed", t);
+        } finally {
+            NET_DEADLINE.remove();
         }
         return false;
     }
 
-    /** 最近一次 LLM HTTP 状态码，0 表示还没拿到响应。 */
-    private static volatile int lastHttpCode = 0;
+    /**
+     * 最近一次 LLM HTTP 状态码，0 表示还没拿到响应。
+     *
+     * 必须按线程隔离：follow-up 决策线程与主对话线程会同时发请求，
+     * 共用一个静态字段时，A 请求的 4xx 会被 B 读到，导致该重试的不重试、
+     * 不该重试的多发一次。
+     */
+    private static final ThreadLocal<Integer> LAST_HTTP = new ThreadLocal<Integer>();
+
+    private static int lastHttpCode() {
+        Integer v = LAST_HTTP.get();
+        return v == null ? 0 : v.intValue();
+    }
+
+    /** 本次失败的用户可读原因，供上层播报；成功时清空。 */
+    private static final ThreadLocal<String> LAST_NET_TIP = new ThreadLocal<String>();
+    /** 本轮对话所有 LLM 请求的截止时间（毫秒时间戳）；缺失表示不限。 */
+    private static final ThreadLocal<Long> NET_DEADLINE = new ThreadLocal<Long>();
+
+    private static final int LLM_CONNECT_TIMEOUT_MS = 5000;
+    private static final int LLM_READ_TIMEOUT_MS = 25000;
+    /** 一轮对话内所有请求（工具往返 + 重试）的总时长上限。 */
+    private static final long TURN_NET_BUDGET_MS = 45000L;
+    /** 单次请求最多尝试次数（首次 + 2 次重试）。 */
+    private static final int LLM_MAX_ATTEMPTS = 3;
+
+    /** 开一轮对话的预算：超出后不再重试，宁可先说「慢」也别无限等。 */
+    private static void beginNetBudget() {
+        NET_DEADLINE.set(Long.valueOf(System.currentTimeMillis() + TURN_NET_BUDGET_MS));
+        LAST_NET_TIP.remove();
+    }
+
+    private static void endNetBudget() {
+        NET_DEADLINE.remove();
+    }
+
+    /** 剩余预算（毫秒）；-1 表示不限（例如并行的 follow-up 决策线程）。 */
+    private static long remainingBudgetMs() {
+        Long d = NET_DEADLINE.get();
+        if (d == null) return -1L;
+        return d.longValue() - System.currentTimeMillis();
+    }
+
+    /** 上次对话失败的原因；没失败过就给通用提示。 */
+    static String lastNetTip() {
+        String t = LAST_NET_TIP.get();
+        return t == null ? "网络好像开小差了，等会儿再试" : t;
+    }
 
     /**
-     * 5xx / 429 是服务端瞬时故障，重试一次通常能过；
-     * 4xx（密钥、额度、参数）和超时不重试，直接把错误抛给用户层。
+     * 直接看系统当前有没有可用网络。
+     *
+     * 只用于「快速失败」：确实没网就不必去等 5 秒连接超时。
+     * 任何异常都按「有网」处理，宁可多试一次，也不能因为读不到状态掐掉正常请求。
+     */
+    static boolean networkAvailable(Context ctx) {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return true;
+            android.net.Network n = cm.getActiveNetwork();
+            if (n == null) return false;
+            android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+            if (caps == null) return true;
+            return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /**
+     * 对话请求：按错误类型决定「重试」还是「立刻失败」。
+     *
+     * 可重试：连接/读超时、连接被重置、5xx、429、200 但正文解析失败
+     *         （移动网络下 TLS 中途被掐很常见）。
+     * 不可重试：DNS 失败、401/402/403/404/400、证书错误——重试只会让用户白等。
+     *
+     * 重试前退避 300ms / 600ms（带抖动），并受本轮总预算约束。
      */
     private static JSONObject callBody(Context ctx, JSONObject body) throws Exception {
-        JSONObject r = callBodyOnce(ctx, body);
-        if (r == null) {
-            int code = lastHttpCode;
-            if (code >= 500 || code == 429) {
-                Log.w(TAG, "llm retry after http " + code);
-                try { Thread.sleep(250); } catch (InterruptedException ignored) { }
-                r = callBodyOnce(ctx, body);
+        String tip = null;
+        for (int attempt = 0; attempt < LLM_MAX_ATTEMPTS; attempt++) {
+            if (attempt > 0) {
+                long left = remainingBudgetMs();
+                long backoff = 300L * (1L << (attempt - 1)) + (long) (Math.random() * 200);
+                if (left >= 0 && left < backoff + 4000L) {
+                    tip = "网络太慢，这轮先不等了";
+                    break;
+                }
+                try {
+                    Thread.sleep(backoff);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            try {
+                JSONObject r = callBodyOnce(ctx, body);
+                if (r != null) {
+                    LAST_NET_TIP.remove();
+                    return r;
+                }
+                int code = lastHttpCode();
+                if (code == 401) {
+                    // 密钥为空和密钥写错，用户要做的事不一样，分开说
+                    String k = dsKey();
+                    tip = (k == null || k.trim().isEmpty())
+                            ? "还没填对话密钥，去配置页填 DeepSeek API Key"
+                            : "对话密钥不对，去配置页改一下";
+                    break;
+                }
+                if (code == 402) { tip = "账户余额不足，先充值再用"; break; }
+                if (code == 403 || code == 404) { tip = "对话接口被拒绝，检查地址和密钥"; break; }
+                if (code == 400) { tip = "这条请求被服务端拒绝了"; break; }
+                if (code == 429) { tip = "请求太频繁，等几秒再说"; continue; }
+                if (code >= 500) { tip = "对话服务出故障了，稍后再试"; continue; }
+                tip = "对话服务返回异常（" + code + "）";
+                break;
+            } catch (java.net.UnknownHostException e) {
+                tip = "没连上网，检查一下 WiFi";
+                break;
+            } catch (java.net.SocketTimeoutException e) {
+                tip = "网络有点慢，没能及时收到回答";
+                continue;
+            } catch (javax.net.ssl.SSLException e) {
+                tip = "安全连接失败，检查系统时间是否准确";
+                break;
+            } catch (java.io.IOException e) {
+                tip = "网络断了，再说一次试试";
+                continue;
+            } catch (org.json.JSONException e) {
+                // 200 但正文不是合法 JSON：多半是链路被中途截断，重试一次通常能过
+                tip = "回答内容没接收完整";
+                continue;
             }
         }
-        return r;
+        LAST_NET_TIP.set(tip == null ? "网络出问题了，等会儿再试" : tip);
+        Log.w(TAG, "llm net fail: " + LAST_NET_TIP.get());
+        return null;
     }
 
     private static JSONObject callBodyOnce(Context ctx, JSONObject body) throws Exception {
+        // 按本轮剩余预算裁剪超时：单次请求不能把整轮时间吃光
+        long left = remainingBudgetMs();
+        int connectTimeout = LLM_CONNECT_TIMEOUT_MS;
+        int readTimeout = LLM_READ_TIMEOUT_MS;
+        if (left >= 0) {
+            if (left < 2500L) throw new java.net.SocketTimeoutException("turn budget exhausted");
+            connectTimeout = (int) Math.min(connectTimeout, left);
+            readTimeout = (int) Math.min(readTimeout, Math.max(3000L, left - connectTimeout));
+        }
         HttpURLConnection c = (HttpURLConnection) new URL(
                 dsUrl()).openConnection();
         c.setRequestMethod("POST");
-        c.setConnectTimeout(8000);
-        c.setReadTimeout(25000);
+        c.setConnectTimeout(connectTimeout);
+        c.setReadTimeout(readTimeout);
         c.setDoOutput(true);
+        c.setUseCaches(false);
         c.setRequestProperty("Content-Type", "application/json");
         c.setRequestProperty("Authorization", "Bearer " + dsKey());
+        byte[] payload = body.toString().getBytes("UTF-8");
+        // 提前声明长度：免去 chunked 缓冲，服务端也能立刻开始处理
+        c.setFixedLengthStreamingMode(payload.length);
         OutputStream os = c.getOutputStream();
-        os.write(body.toString().getBytes("UTF-8"));
+        os.write(payload);
         os.close();
 
         int code = c.getResponseCode();
-        lastHttpCode = code;
+        LAST_HTTP.set(Integer.valueOf(code));
         if (code != 200) {
             // 带上服务端错误正文，401/402/429 时能直接看出是密钥、额度还是限流
             Log.w(TAG, "deepseek http " + code + " " + errorBody(c));

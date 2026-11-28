@@ -1415,13 +1415,17 @@ public class MainActivity extends Activity {
             @Override public String doubaoKey() {
                 return ApiConfig.doubaoKey(MainActivity.this);
             }
+            @Override public String doubaoAppId() {
+                return ApiConfig.doubaoAppId(MainActivity.this);
+            }
             @Override public String ttsVoice() {
                 return ApiConfig.ttsVoice(MainActivity.this);
             }
             @Override public String asrResource() {
                 return ApiConfig.asrResource(MainActivity.this);
             }
-            @Override public void saveDoubao(String key, String voice, String asrRes) {
+            @Override public void saveDoubao(String appId, String key, String voice, String asrRes) {
+                ApiConfig.put(MainActivity.this, "db_appid", appId);
                 ApiConfig.put(MainActivity.this, "db_key", key);
                 ApiConfig.put(MainActivity.this, "db_voice", voice);
                 ApiConfig.put(MainActivity.this, "db_asr_res", asrRes);

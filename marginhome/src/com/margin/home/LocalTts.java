@@ -57,6 +57,32 @@ public final class LocalTts {
         return ready && !unusable;
     }
 
+    /** 初始化已经确认失败（无引擎、无中文语音包），不会再重试。 */
+    public static boolean unusable() {
+        return unusable;
+    }
+
+    /**
+     * 本机有没有可用的系统 TTS 引擎。
+     *
+     * 小度这类定制音箱常常一个都没有（`settings get secure tts_default_synth`
+     * 返回 null），此时端上合成无论怎么重试都不会出声，配置页要直接说清楚，
+     * 而不是让用户选了「端上合成」才发现是静音。
+     * 查询失败时按「有」处理，宁可少报一个也不误报。
+     */
+    public static boolean enginePresent(Context ctx) {
+        if (ctx == null) return true;
+        try {
+            java.util.List<android.content.pm.ResolveInfo> list = ctx.getPackageManager()
+                    .queryIntentServices(
+                            new android.content.Intent("android.intent.action.TTS_SERVICE"), 0);
+            if (list == null) return true;
+            return !list.isEmpty();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
     public static boolean isSpeaking() {
         try {
             TextToSpeech e = engine;
@@ -98,12 +124,22 @@ public final class LocalTts {
      * 可重复调用。
      */
     public static void warmup(final Context ctx) {
+        warmupInternal(ctx, false);
+    }
+
+    /** 忽略 voice.tts.local 开关的预热：只用于云端合成失败时的兜底。 */
+    static void forceWarmup(final Context ctx) {
+        warmupInternal(ctx, true);
+    }
+
+    private static void warmupInternal(final Context ctx, final boolean force) {
         if (ctx == null) return;
         final Context app = ctx.getApplicationContext() != null
                 ? ctx.getApplicationContext() : ctx;
         appCtx = app;
         if (ready || unusable || warming) return;
-        if (!Settings.getBool(app, Settings.KEY_TTS_LOCAL, Settings.DEFAULT_TTS_LOCAL)) return;
+        if (!force && !Settings.getBool(app, Settings.KEY_TTS_LOCAL,
+                Settings.DEFAULT_TTS_LOCAL)) return;
         synchronized (lock) {
             if (ready || unusable || warming) return;
             warming = true;
@@ -171,13 +207,53 @@ public final class LocalTts {
      * 返回 false 表示这次没有接管，调用方应当回退云端合成。
      */
     public static boolean speak(Context ctx, String text) {
-        if (text == null || text.trim().isEmpty()) return false;
         if (!enabled(ctx)) return false;
         if (!ready) {
             // 还没就绪：这一次先回退云端，同时把引擎热起来
             warmup(ctx);
             return false;
         }
+        return enqueue(text);
+    }
+
+    /**
+     * 云端合成整段失败时的兜底：忽略开关，强制用系统 TTS 念出来。
+     *
+     * 默认配置下 voice.tts.local 是关的，引擎可能从未初始化过；这里先拉起来，
+     * 再最多等 waitMs 让它就绪（调用方是后台线程，等一会儿不影响其它事）。
+     * 缺中文语音包等不可用情况直接返回 false，保持静默。
+     */
+    static boolean forceSpeak(Context ctx, String text, long waitMs) {
+        if (text == null || text.trim().isEmpty()) return false;
+        if (unusable) return false;
+        Context app = ctx == null ? appCtx
+                : (ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx);
+        if (app == null) return false;
+        appCtx = app;
+        if (!ready) {
+            forceWarmup(app);
+            long t0 = System.currentTimeMillis();
+            long end = t0 + Math.max(0L, waitMs);
+            while (!ready && !unusable && System.currentTimeMillis() < end) {
+                try {
+                    Thread.sleep(50L);
+                } catch (InterruptedException ie) {
+                    return false;
+                }
+            }
+            if (!ready) {
+                // 注意：确认不可用时循环会立刻退出，这里的耗时通常远小于 waitMs，
+                // 日志要打真实耗时，否则会被误读成「每次都白等 1.5 秒」。
+                Log.w(TAG, "forceSpeak: engine unavailable"
+                        + (unusable ? " (no engine / no zh data)" : "")
+                        + " after " + (System.currentTimeMillis() - t0) + "ms");
+                return false;
+            }
+        }
+        return enqueue(text);
+    }
+
+    private static boolean enqueue(String text) {
         int myGen = gen;
         int id;
         synchronized (lock) { id = ++seq; }

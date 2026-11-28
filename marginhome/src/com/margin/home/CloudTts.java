@@ -93,6 +93,7 @@ public class CloudTts {
         // 合成线程：顺序合成每一句，合成好一句通知播放线程
         new Thread(new Runnable() {
             @Override public void run() {
+                int consecutiveFails = 0;
                 for (int i = 0; i < segs.size(); i++) {
                     if (myGeneration != generation) return;
                     File f = null;
@@ -101,6 +102,7 @@ public class CloudTts {
                     } catch (Throwable t) {
                         Log.w(TAG, "synth seg " + i + " failed", t);
                     }
+                    consecutiveFails = (f == null) ? consecutiveFails + 1 : 0;
                     synchronized (lock) {
                         files[i] = f;
                         ready[i] = true;
@@ -108,6 +110,22 @@ public class CloudTts {
                         lock.notifyAll();
                     }
                     if (f == null) Log.w(TAG, "seg " + i + " empty");
+                    // 连续两句都合不出来，基本可判定断网或服务不可用：
+                    // 剩下各句不再逐句等 20 秒读超时，直接标记失败交给播放线程收尾
+                    // （播放线程会走本地回退，用户不至于静默干等）。
+                    if (consecutiveFails >= 2) {
+                        synchronized (lock) {
+                            for (int j = i + 1; j < segs.size(); j++) {
+                                files[j] = null;
+                                ready[j] = true;
+                                failed[j] = true;
+                            }
+                            lock.notifyAll();
+                        }
+                        Log.w(TAG, "tts give up after " + consecutiveFails
+                                + " consecutive segment failures");
+                        return;
+                    }
                 }
             }
         }, "tts-synth").start();
@@ -135,6 +153,13 @@ public class CloudTts {
                     Log.w(TAG, "play loop failed", t);
                 } finally {
                     if (myGeneration == generation) {
+                        // 一句都没合成出来（断网、额度用尽、密钥错）：别让用户只听到沉默，
+                        // 让系统 TTS 把原文念一遍。回退期间保持 busy=true，
+                        // 否则 say() 会误判「播报已结束」提前开麦，和 TTS 抢音频。
+                        if (!spokeAny) {
+                            boolean ok = LocalTts.forceSpeak(ctx, text, 1500L);
+                            Log.w(TAG, "cloud tts produced no audio, local fallback=" + ok);
+                        }
                         busy = false;
                         abandonFocus();
                     }
@@ -175,6 +200,12 @@ public class CloudTts {
             Log.i(TAG, "seg " + seq + " cache hit " + hit.length() + "B");
             return hit;
         }
+        // 缓存之后才判网络：断网时固定短句仍能播，新句子直接判失败，
+        // 不必每句都去等 8 秒连接超时，让本地回退尽早接管。
+        if (!Assistant.networkAvailable(ctx)) {
+            Log.w(TAG, "seg " + seq + " skipped: no network");
+            return null;
+        }
         String body = "{\"user\":{\"uid\":\"margin\"},\"req_params\":{"
                 + "\"text\":\"" + escape(text) + "\","
                 + "\"speaker\":\"" + ApiConfig.ttsVoice(ctx) + "\","
@@ -186,7 +217,9 @@ public class CloudTts {
         c.setReadTimeout(20000);
         c.setDoOutput(true);
         c.setRequestProperty("Content-Type", "application/json");
-        c.setRequestProperty("X-Api-Key", ApiConfig.doubaoKey(ctx));
+        // 新版控制台发 X-Api-Key，旧版发 AppId + AccessKey；
+        // 只填 Access Token 却按新版发，会被回 45000000 app key not found
+        ApiConfig.applyDoubaoAuth(c, ctx);
         c.setRequestProperty("X-Api-Resource-Id", ApiConfig.ttsResource(ctx));
         c.setRequestProperty("X-Api-Request-Id", UUID.randomUUID().toString());
         OutputStream os = c.getOutputStream();
@@ -196,7 +229,13 @@ public class CloudTts {
         int code = c.getResponseCode();
         if (code != 200) {
             // 带上错误正文：401/403 是 Key，402/429 是额度或限流
-            Log.w(TAG, "tts http " + code + " " + errorBody(c));
+            String err = errorBody(c);
+            Log.w(TAG, "tts http " + code + " " + err);
+            if (err != null && err.contains("app key not found")) {
+                // 这是火山引擎旧版控制台的报错：只发了 X-Api-Key 而没带 App ID。
+                // 看起来像「密钥没配」，实际是鉴权方式不对，日志里点明。
+                Log.w(TAG, "tts auth: 旧版控制台需要在配置页填 App ID（留空则按新版 X-Api-Key 鉴权）");
+            }
             return null;
         }
 

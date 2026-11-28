@@ -39,7 +39,7 @@ public class AsrClient {
         MiniWs ws = new MiniWs();
         try {
             Map<String, String> headers = new LinkedHashMap<>();
-            headers.put("X-Api-Key", ApiConfig.doubaoKey(appCtx));
+            ApiConfig.applyDoubaoAuth(headers, appCtx);
             headers.put("X-Api-Resource-Id", ApiConfig.asrResource(appCtx));
             headers.put("X-Api-Connect-Id", UUID.randomUUID().toString());
             ws.connect(HOST, 443, PATH, headers, 12000);
@@ -171,7 +171,7 @@ public class AsrClient {
         private void connect(android.content.Context ctx) {
             try {
                 Map<String, String> headers = new LinkedHashMap<>();
-                headers.put("X-Api-Key", ApiConfig.doubaoKey(ctx));
+                ApiConfig.applyDoubaoAuth(headers, ctx);
                 headers.put("X-Api-Resource-Id", ApiConfig.asrResource(ctx));
                 headers.put("X-Api-Connect-Id", UUID.randomUUID().toString());
                 ws.connect(HOST, 443, PATH, headers, 12000);

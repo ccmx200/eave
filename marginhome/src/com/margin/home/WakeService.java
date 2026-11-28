@@ -47,6 +47,8 @@ public class WakeService extends Service {
 
     /** 播报期间的插话检测：与常驻 KWS 互斥，只在 say() 里短暂开启。 */
     private static volatile boolean bargeInActive = false;
+    /** 插话检测启动失败后的冷却时间，避免每个播报间隙都重试、刷屏抢 CPU。 */
+    private static volatile long bargeInFailAt = 0L;
     private static Thread bargeInThread;
     /**
      * 插话检测专用 KWS。模型有 12MB，每轮 say() 都重新从 assets 加载会让
@@ -109,6 +111,8 @@ public class WakeService extends Service {
         startForeground(1001, buildNotification());
         // 端上识别模型随服务一起预热：唤醒后直接能识别，不在用户说完才加载 22MB
         LocalAsr.warmup(getApplicationContext());
+        // 启动即自检一次：密钥/识别/合成哪一段缺，一行日志就能看出来
+        Assistant.logVoiceHealth(getApplicationContext());
         try {
             android.content.IntentFilter f = new android.content.IntentFilter();
             f.addAction("com.margin.home.SLEEP_TIMER");
@@ -226,6 +230,7 @@ public class WakeService extends Service {
      */
     public static void startBargeIn(final Context ctx) {
         if (bargeInActive) return;
+        if (System.currentTimeMillis() - bargeInFailAt < 3000L) return;
         bargeInActive = true;
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
@@ -262,6 +267,7 @@ public class WakeService extends Service {
                         }
                     }
                 } catch (Throwable t) {
+                    bargeInFailAt = System.currentTimeMillis();
                     Log.w(TAG, "barge-in kws failed", t);
                 } finally {
                     bargeInActive = false;
