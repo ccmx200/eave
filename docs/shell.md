@@ -8,7 +8,7 @@
 shell/out/margin-shell.apk
 ```
 
-版本：`0.1`
+版本：`0.2`
 
 ## 功能
 

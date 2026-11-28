@@ -178,7 +178,7 @@ public class MainActivity extends Activity {
             String td = topFmt.format(now);
             if (!td.equals(topdate.getText().toString())) {
                 topdate.setText(td);
-                footer.setText("桌面软件 · EAVE 3.2 — NO. 300 · " + td);
+                footer.setText("桌面软件 · EAVE 3.4 — NO. 300 · " + td);
             }
             String dl = dateLine(now).toString();
             if (!dl.equals(date.getText().toString())) date.setText(dl);
@@ -2617,7 +2617,7 @@ public class MainActivity extends Activity {
 
     private void about() {
         new AlertDialog.Builder(this)
-                .setTitle("桌面软件 · EAVE 3.2")
+                .setTitle("桌面软件 · EAVE 3.4")
                 .setMessage("展示面板：极光背景 + 玻璃卡片 + 编辑式排版。\n\n"
                         + "· 天气：Open-Meteo（本溪）\n"
                         + "· 媒体：读取当前播放，点卡片切播放/暂停\n"
